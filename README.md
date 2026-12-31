@@ -1,0 +1,42 @@
+# Trailfix
+
+A web app for correcting OpenStreetMap while hiking, also without a connection. Installable on Android and iPhone.
+
+- **Points:** add water points, springs, shelters and more, or tap one on the map: still here, moved, dry or gone.
+- **Missing paths:** record a walk, or open a GPX file from a watch. The app compares it with the map, shows the sections that are missing, and joins them to the mapped paths with shared nodes.
+- **Notes:** for everything else, an OpenStreetMap note.
+- **Sending:** changes stay on the device for 2 minutes and are then sent by themselves, or as soon as there is a connection. When somebody else changed the same thing, the app asks first.
+
+A web app gets no GPS while the screen is off. For long hikes, record on a watch and open the GPX file afterwards.
+
+## How it works
+
+Plain JavaScript without a build step and without a server of its own.
+
+| File | Content |
+|---|---|
+| `js/paths.js` | Compares a track with the map, and joins a new path to it |
+| `js/changes.js` | Turns an edit into an OpenStreetMap change, checked against the current map |
+| `js/upload.js` | Sends the waiting edits; an edit whose answer got lost is looked up, never sent twice |
+| `js/api.js`, `js/auth.js`, `js/config.js` | OpenStreetMap API, sign-in (OAuth 2 with PKCE), server addresses |
+| `js/area.js`, `js/tiles.js` | Saving an area: map tiles, and paths and places from Overpass |
+| `js/gps.js`, `js/gpx.js` | Position, recording, GPX files |
+| `js/app.js`, `js/map.js`, `js/ui.js` | The pages |
+| `sw.js`, `sw-sync.js` | Offline use, and sending in the background (Chrome and Edge) |
+
+## Registration at OpenStreetMap
+
+Signing in needs an application registered at <https://www.openstreetmap.org/oauth2/applications>: redirect URI = the address of the app with a `/` at the end, "Confidential application" off, permissions `read_prefs`, `write_api` and `write_notes`. Its client ID, which is public, goes into `js/config.js`.
+
+## Tests
+
+```
+node --test tests/test.mjs
+node tests/server.mjs
+```
+
+The second one serves the app with a simulated OpenStreetMap: open <http://localhost:8137/?server=mock>.
+
+## Credits
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL. Tiles by [OpenFreeMap](https://openfreemap.org), © [OpenMapTiles](https://openmaptiles.org). `style/map.json` is OpenFreeMap's Liberty style, shortened, based on [OSM Liberty](https://github.com/maputnik/osm-liberty) (design CC BY 4.0). `vendor/` is [MapLibre GL JS](https://maplibre.org) 6.23.1 (BSD-3-Clause). Not run or endorsed by the OpenStreetMap Foundation.

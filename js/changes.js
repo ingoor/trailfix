@@ -1,0 +1,100 @@
+// Turns one edit made in the field into an OpenStreetMap change, checked against the map as it is now.
+import { distance, round7, boundsOf } from './geo.js';
+import { pointPreset, POINTS } from './tags.js';
+import { planPath, mappedShare } from './paths.js';
+
+/** The map changed in a way that needs a decision by the user. */
+export class NeedsReview extends Error {}
+
+const WATER = POINTS.filter(p => p.water).map(p => p.id);
+const same = (a, b) => (a ?? '') === (b ?? '');
+
+/** Puts the user's tag changes on top of the current tags. Changes by others to other tags are kept. */
+export function mergeTags(base, mine, current, force) {
+  const out = { ...current };
+  for (const key of new Set([...Object.keys(base), ...Object.keys(mine)])) {
+    if (same(base[key], mine[key]) || same(current[key], mine[key])) continue;
+    if (!same(current[key], base[key]) && !force) throw new NeedsReview(`Someone else changed “${key}” to “${current[key] ?? 'nothing'}” after your map was downloaded.`);
+    if (mine[key] == null) delete out[key]; else out[key] = mine[key];
+  }
+  return out;
+}
+
+const equalTags = (a, b) => Object.keys({ ...a, ...b }).every(k => same(a[k], b[k]));
+const empty = () => ({ create: { nodes: [], ways: [] }, modify: { nodes: [], ways: [] }, remove: { nodes: [] } });
+
+/** Returns a change, or null when the map already says what the edit wants. */
+export async function planEdit(edit, api) {
+  const change = empty();
+  if (edit.kind === 'add-point') {
+    if (!edit.force) {
+      const near = await api.map(boundsOf([[edit.lon, edit.lat]], 25)), mine = pointPreset(edit.tags)?.id;
+      for (const node of near.nodes.values()) {
+        const other = pointPreset(node.tags || {})?.id;
+        const alike = other && (other === mine || (WATER.includes(other) && WATER.includes(mine)));
+        if (alike && distance([node.lon, node.lat], [edit.lon, edit.lat]) <= 20) throw new NeedsReview('The map already has a point like this within 20 metres.');
+      }
+    }
+    change.create.nodes.push({ id: -1, lon: edit.lon, lat: edit.lat, tags: edit.tags });
+    return change;
+  }
+  if (edit.kind === 'edit-point' || edit.kind === 'delete-point') {
+    const node = await api.element('node', edit.osmId);
+    if (!node) { if (edit.kind === 'delete-point') return null; throw new NeedsReview('Someone else has removed this point.'); }
+    if (edit.kind === 'delete-point') {
+      if (!edit.force && (!equalTags(node.tags, edit.base.tags) || distance([node.lon, node.lat], [edit.base.lon, edit.base.lat]) > 5)) throw new NeedsReview('Someone else changed this point after your map was downloaded.');
+      if (await api.isInWay(edit.osmId)) {
+        // The node also shapes a path: keep it there and take only the place away.
+        const preset = pointPreset(node.tags), keys = new Set(['name', 'check_date', ...Object.keys(preset?.tags || {}), ...(preset?.fields || []).map(f => f.key)]);
+        change.modify.nodes.push({ ...node, tags: Object.fromEntries(Object.entries(node.tags).filter(([k]) => !keys.has(k))) });
+      } else change.remove.nodes.push(node);
+      return change;
+    }
+    const tags = mergeTags(edit.base.tags, edit.tags, node.tags, edit.force);
+    const moved = distance([edit.lon, edit.lat], [edit.base.lon, edit.base.lat]) > 0.5;
+    const next = { ...node, tags };
+    if (moved) {
+      if (!edit.force && distance([node.lon, node.lat], [edit.base.lon, edit.base.lat]) > 0.5) throw new NeedsReview('Someone else moved this point after your map was downloaded.');
+      if (await api.isInWay(edit.osmId)) throw new NeedsReview('This point is part of a path, so moving it would bend the path. Delete this change and leave a note instead.');
+      next.lon = edit.lon; next.lat = edit.lat;
+    }
+    if (!moved && equalTags(tags, node.tags)) return null;
+    change.modify.nodes.push(next);
+    return change;
+  }
+  if (edit.kind === 'edit-way') {
+    const way = await api.element('way', edit.osmId);
+    if (!way) throw new NeedsReview('Someone else has removed this path.');
+    const tags = mergeTags(edit.base.tags, edit.tags, way.tags, edit.force);
+    if (equalTags(tags, way.tags)) return null;
+    change.modify.ways.push({ ...way, tags });
+    return change;
+  }
+  if (edit.kind === 'add-path') {
+    // The server only returns ways with a node inside the box, so it reaches well past the path.
+    const data = await api.map(boundsOf(edit.coords, 400));
+    const ways = [...data.ways.values()].map(w => ({ tags: w.tags, geom: w.nodes.map(id => data.nodes.get(id)).filter(Boolean).map(n => [n.lon, n.lat]) }));
+    if (!edit.force && mappedShare(edit.coords, ways) > 0.5) throw new NeedsReview('Most of this path is on the map already.');
+    const plan = planPath(edit, data);
+    change.create.nodes = plan.nodes;
+    change.create.ways = plan.ways;
+    change.modify.ways = plan.changedWays;
+    return change;
+  }
+  throw new Error('Unknown edit: ' + edit.kind);
+}
+
+const esc = v => String(v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/[&<>"\n\t\r]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\n': '&#10;', '\t': '&#9;', '\r': '&#13;' })[c]);
+export const tagsXml = tags => Object.entries(tags || {}).map(([k, v]) => `<tag k="${esc(k)}" v="${esc(v)}"/>`).join('');
+
+export function changeXml(change, changeset) {
+  const head = el => `id="${el.id}" changeset="${changeset}"${el.version ? ` version="${el.version}"` : ''}`;
+  const node = n => `<node ${head(n)} lat="${round7(n.lat).toFixed(7)}" lon="${round7(n.lon).toFixed(7)}">${tagsXml(n.tags)}</node>`;
+  const way = w => `<way ${head(w)}>${w.nodes.map(id => `<nd ref="${id}"/>`).join('')}${tagsXml(w.tags)}</way>`;
+  const part = (name, body) => body ? `<${name}>${body}</${name}>` : '';
+  // New nodes come first: ways may only refer to nodes that were sent before them.
+  return `<osmChange version="0.6" generator="Trailfix">` +
+    part('create', change.create.nodes.map(node).join('') + change.create.ways.map(way).join('')) +
+    part('modify', change.modify.nodes.map(node).join('') + change.modify.ways.map(way).join('')) +
+    part('delete', change.remove.nodes.map(node).join('')) + `</osmChange>`;
+}
