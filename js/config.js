@@ -1,6 +1,6 @@
 // Addresses, and the public IDs under which this app is registered at OpenStreetMap (they are not secret).
 const SERVERS = {
-  live: { web: 'https://www.openstreetmap.org', api: 'https://api.openstreetmap.org', clientId: '' },
+  live: { web: 'https://www.openstreetmap.org', api: 'https://api.openstreetmap.org', clientId: '6LZw3vbP8pv4t2D7QKU0IRZeRumHMkzFEXNNAvlQ6oI' },
   // OpenStreetMap's test server, with its own accounts and an almost empty map. Open the app with ?server=dev.
   dev: { web: 'https://master.apis.dev.openstreetmap.org', api: 'https://master.apis.dev.openstreetmap.org', clientId: '' },
 };
