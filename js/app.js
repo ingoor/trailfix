@@ -10,7 +10,8 @@ import { cleanTrack, findMissing, planPath, JOIN } from './paths.js';
 import { ACTIONS, onWay, sectionLine, withoutSection } from './cut.js';
 import { boxToLoad, isUnknown, isTooWide, toDrop, KEEP } from './around.js';
 import { saveArea, removeArea, fetchData, sidesOf, MAX_SIDE } from './area.js';
-import { parseGpx, toGpx } from './gpx.js';
+import { toGpx } from './gpx.js';
+import { readTrack } from './files.js';
 import { signIn, finishSignIn, signOut } from './auth.js';
 import { sendNow } from './send.js';
 import { GRACE, VERSION } from './upload.js';
@@ -190,7 +191,7 @@ $('b-rec').onclick = guard(async () => {
   sheet('Record a path', [
     h('p', {}, 'Record just the missing path, or your whole hike. Afterwards the app compares it with the map and shows you the parts that are missing.'),
     h('p', { className: 'hint' }, 'Keep this page open while you walk: a web app gets no GPS once the screen is off. The app keeps the screen on, and “Dark screen” saves battery.'),
-    h('p', { className: 'hint' }, 'For long hikes, record on your watch instead and open the GPX file here later (Menu).'),
+    h('p', { className: 'hint' }, 'For long hikes, record on your watch instead and open its FIT or GPX file here later (Menu).'),
     h('div', { className: 'row' }, h('button', { 'data-help': 'rec-start', className: 'main', onclick: guard(async () => { closeSheet(); await gps.record(); S.follow = S.zoomIn = true; $('locate').classList.add('on'); recBar(); if (gps.fix) gps.take({ coords: { longitude: gps.fix.lon, latitude: gps.fix.lat, accuracy: gps.fix.accuracy }, timestamp: Date.now() }); }) }, 'Start recording')),
   ]);
 });
@@ -542,7 +543,7 @@ async function send(now = false) {
 // ---------- menu ----------
 $('b-menu').onclick = () => sheet('Menu', [
   h('button', { 'data-help': 'menu-areas', className: 'plain wide', onclick: areaSheet }, 'Offline areas', h('small', {}, 'Save the map before you go')),
-  h('button', { 'data-help': 'menu-gpx', className: 'plain wide', onclick: () => $('file').click() }, 'Open a GPX file', h('small', {}, 'From your watch or another app')),
+  h('button', { 'data-help': 'menu-gpx', className: 'plain wide', onclick: () => $('file').click() }, 'Open a GPX or FIT file', h('small', {}, 'From your watch or another app')),
   h('button', { 'data-help': 'menu-tracks', className: 'plain wide', onclick: tracksSheet }, 'Tracks', h('small', {}, S.tracks.length ? plural(S.tracks.length, 'recorded or opened track') : 'None yet')),
   h('button', { className: 'plain wide', onclick: accountSheet }, 'OpenStreetMap account', h('small', { dir: 'auto' }, S.account ? `Signed in as ${S.account.name}` : 'Not signed in')),
   h('button', { 'data-help': 'menu-tips', className: 'plain wide', ariaPressed: String(tipsOn()), onclick: () => { closeSheet(); toggleTips(); toast(tipsOn() ? 'Help tooltips are on, from the beginning.' : 'Help tooltips are off.'); } }, `Help tooltips: ${tipsOn() ? 'on' : 'off'}`, h('small', {}, tipsOn() ? 'Explain every part of the app once. Tap to switch off' : 'Tap to see all explanations from the beginning')),
@@ -578,16 +579,16 @@ function areaSheet() {
 function tracksSheet() {
   const file = t => { const a = h('a', { href: URL.createObjectURL(new Blob([toGpx(t)], { type: 'application/gpx+xml' })), download: t.name.replace(/[^\p{L}\p{N} -]+/gu, '-') + '.gpx' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
   sheet('Tracks', S.tracks.length ? S.tracks.sort((a, b) => b.created - a.created).map(t => h('div', { className: 'item' }, h('b', { dir: 'auto' }, t.name), h('small', {}, `${km(t.segments.reduce((n, s) => n + lineLength(s), 0))}${t.checked ? '' : ' · not compared with the map yet'}`),
-    h('div', { className: 'links' }, h('button', { onclick: () => reviewTrack(t) }, 'Find missing paths'), h('button', { onclick: () => file(t) }, 'Save as GPX'), h('button', { onclick: guard(async () => { if (!confirm('Delete this track from this device?')) return; await db.remove('tracks', t.id); await reload(); tracksSheet(); }) }, 'Delete')))) : h('p', {}, 'Record a path, or open a GPX file from the menu.'), { tall: true });
+    h('div', { className: 'links' }, h('button', { onclick: () => reviewTrack(t) }, 'Find missing paths'), h('button', { onclick: () => file(t) }, 'Save as GPX'), h('button', { onclick: guard(async () => { if (!confirm('Delete this track from this device?')) return; await db.remove('tracks', t.id); await reload(); tracksSheet(); }) }, 'Delete')))) : h('p', {}, 'Record a path, or open a GPX or FIT file from the menu.'), { tall: true });
 }
 
 $('file').onchange = guard(async () => {
   const f = $('file').files[0];
   $('file').value = '';
   if (!f) return;
-  const segments = parseGpx(await f.text());
-  if (!segments.length) throw new Error('There is no track in this file.');
-  const track = { id: crypto.randomUUID(), name: f.name.replace(/\.gpx$/i, ''), created: segments[0][0][2] || Date.now(), segments };
+  const { name, segments, planned } = await readTrack(f.name, await f.arrayBuffer());
+  if (planned && !confirm('This file is a planned route (a course), not a recording. Only add paths that you really walked. Go on?')) return;
+  const track = { id: crypto.randomUUID(), name, created: planned ? Date.now() : segments[0][0][2] || Date.now(), segments };
   await db.put('tracks', track);
   await reload();
   await reviewTrack(track);

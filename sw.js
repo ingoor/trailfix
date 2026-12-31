@@ -1,9 +1,9 @@
 'use strict';
 /* Keeps the app and the saved maps on the device. Raise CACHE with every release, together with VERSION in js/upload.js and the version in sw-sync.js. */
-const CACHE = 'trailfix-app-1.4.0', SAVED = 'trailfix-map', SEEN = 'trailfix-seen', MAP_HOST = 'https://tiles.openfreemap.org';
+const CACHE = 'trailfix-app-1.5.0', SAVED = 'trailfix-map', SEEN = 'trailfix-seen', MAP_HOST = 'https://tiles.openfreemap.org';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'style/map.json', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'vendor/maplibre-gl.mjs', 'vendor/maplibre-gl-worker.mjs', 'vendor/maplibre-gl.css',
-  ...['geo', 'tags', 'paths', 'changes', 'cut', 'around', 'tips', 'api', 'upload', 'config', 'db', 'send', 'auth', 'tiles', 'area', 'gpx', 'gps', 'icons', 'map', 'ui', 'app'].map(f => `js/${f}.js`)];
+  ...['geo', 'tags', 'paths', 'changes', 'cut', 'around', 'tips', 'files', 'fit', 'api', 'upload', 'config', 'db', 'send', 'auth', 'tiles', 'area', 'gpx', 'gps', 'icons', 'map', 'ui', 'app'].map(f => `js/${f}.js`)];
 /* Lettering and symbols that every saved area needs: Latin, Hebrew and Arabic. */
 const BASICS = ['/planet', ...['ofm.json', 'ofm.png', 'ofm@2x.json', 'ofm@2x.png'].map(f => '/sprites/ofm_f384/' + f),
   ...['Regular', 'Bold', 'Italic'].flatMap(w => ['0-255', '256-511', '1280-1535', '1536-1791', '8192-8447'].map(r => `/fonts/Noto%20Sans%20${w}/${r}.pbf`))];

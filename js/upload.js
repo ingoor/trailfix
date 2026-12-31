@@ -4,7 +4,7 @@ import { pointPreset } from './tags.js';
 import { ApiError } from './api.js';
 import { distance, round7 } from './geo.js';
 
-export const VERSION = '1.4.0';
+export const VERSION = '1.5.0';
 /** Edits stay on the device this long, so that a mistake can still be corrected. */
 export const GRACE = 2 * 60 * 1000;
 

@@ -12,7 +12,7 @@ const GROUPS = [
     ['out', 'Changes', 'What you save waits here for 2 minutes and is then sent by itself. Without a connection, it is sent later.', { at: '#b-out', need: free }],
     ['sat', 'Satellite', 'A picture from above helps to find the exact spot. It needs a connection.', { at: '#sat', need: free }],
     ['locate', 'Where am I?', 'Shows your position and follows you. Drag the map to stop following.', { at: '#locate', need: free }],
-    ['menu', 'Menu', 'Save an area here before a hike, open a GPX file, and switch these tooltips off or on.', { at: '#b-menu', need: free }],
+    ['menu', 'Menu', 'Save an area here before a hike, open a file from your watch, and switch these tooltips off or on.', { at: '#b-menu', need: free }],
   ]],
   ['Add point', [
     ['ring', 'The ring marks the spot', 'Move the map, not the ring, until the ring is exactly where the thing is.', { at: '#cross', need: '[data-help="add-types"]' }],
@@ -52,7 +52,7 @@ const GROUPS = [
   ]],
   ['Menu', [
     ['menu-areas', 'Offline areas', 'Do this at home before each hike: it saves the map, water points and paths of the area on this device.'],
-    ['menu-gpx', 'Open a GPX file', 'Recorded the hike on your watch? Open the file here, and the app finds the paths that are missing on the map.'],
+    ['menu-gpx', 'Open a GPX or FIT file', 'Recorded the hike on your watch? Open the file here (also the ZIP from Garmin Connect), and the app finds the paths that are missing on the map.'],
     ['menu-tracks', 'Tracks', 'Your recordings stay here, so you can look for missing paths later.'],
     ['menu-tips', 'Help tooltips', 'Switches these explanations off. Switch them on again to see all of them from the beginning.'],
   ]],
