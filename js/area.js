@@ -4,6 +4,7 @@ import { POINTS } from './tags.js';
 import { MAP_HOST, SAVED, MAX_TILES, MAX_BYTES, tileKey, tilesOf } from './tiles.js';
 import { put, remove, all } from './db.js';
 import { distance } from './geo.js';
+import { routeName } from './cut.js';
 
 export const MAX_SIDE = 30;   // km
 export const sidesOf = ([w, s, e, n]) => [distance([w, (s + n) / 2], [e, (s + n) / 2]) / 1000, distance([w, s], [w, n]) / 1000];
@@ -11,7 +12,7 @@ export const sidesOf = ([w, s, e, n]) => [distance([w, (s + n) / 2], [e, (s + n)
 function query(b) {
   const box = `(${b[1].toFixed(5)},${b[0].toFixed(5)},${b[3].toFixed(5)},${b[2].toFixed(5)})`;
   const places = POINTS.map(p => 'nwr' + Object.entries(p.tags).map(([k, v]) => p.also?.[k] ? `["${k}"~"^(${[v, ...p.also[k]].join('|')})$"]` : `["${k}"="${v}"]`).join('') + box + ';').join('');
-  return `[out:json][timeout:60];(${places});out meta center;way["highway"]${box};out meta geom;`;
+  return `[out:json][timeout:60];(${places});out meta center;way["highway"]${box}->.w;.w out meta geom;rel(bw.w)["type"="route"];out body;`;
 }
 
 async function ask(b) {
@@ -31,15 +32,21 @@ async function ask(b) {
 
 /** Paths and places in a box, in the compact form that is stored. */
 export async function fetchData(b, progress = () => {}) {
-  const points = new Map(), ways = new Map(), cells = [];
+  const points = new Map(), ways = new Map(), routes = new Map(), cells = [];
   const nx = Math.max(1, Math.ceil((b[2] - b[0]) / 0.12)), ny = Math.max(1, Math.ceil((b[3] - b[1]) / 0.12));
   for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) cells.push([b[0] + (b[2] - b[0]) * i / nx, b[1] + (b[3] - b[1]) * j / ny, b[0] + (b[2] - b[0]) * (i + 1) / nx, b[1] + (b[3] - b[1]) * (j + 1) / ny]);
   for (const [i, cell] of cells.entries()) {
     for (const el of await ask(cell)) {
-      if (el.tags?.highway && el.geometry) ways.set(el.id, { id: el.id, version: el.version, tags: el.tags, nodes: el.nodes, geom: el.geometry.map(g => [g.lon, g.lat]) });
+      if (el.type === 'relation' && el.tags?.type === 'route') routes.set(el.id, el);
+      else if (el.tags?.highway && el.geometry) ways.set(el.id, { id: el.id, version: el.version, tags: el.tags, nodes: el.nodes, geom: el.geometry.map(g => [g.lon, g.lat]) });
       else if (el.tags) { const at = el.center || el; points.set(el.type + el.id, { id: el.id, type: el.type, version: el.version, tags: el.tags, lon: at.lon, lat: at.lat }); }
     }
     progress((i + 1) / cells.length);
+  }
+  // The names of marked trails on each path, for the warning before a path is removed.
+  for (const r of routes.values()) for (const m of r.members) {
+    const w = m.type === 'way' && ways.get(m.ref);
+    if (w && !(w.routes ||= []).includes(routeName(r))) w.routes.push(routeName(r));
   }
   return { points: [...points.values()], ways: [...ways.values()] };
 }

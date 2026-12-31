@@ -6,6 +6,7 @@ import * as db from './db.js';
 import { POINTS, PATHS, pointPreset, pathPreset, applyFields, answerOf, valuesFor, isWalkable, isMotorRoad, describe } from './tags.js';
 import { boundsOf, distance, inside, lineLength, overlaps, round7, simplify, sliceLine, SegmentGrid } from './geo.js';
 import { cleanTrack, findMissing, planPath, JOIN } from './paths.js';
+import { ACTIONS, onWay, sectionLine, withoutSection } from './cut.js';
 import { saveArea, removeArea, fetchData, sidesOf, MAX_SIDE } from './area.js';
 import { parseGpx, toGpx } from './gpx.js';
 import { signIn, finishSignIn, signOut } from './auth.js';
@@ -36,7 +37,7 @@ async function reloadAreas() {
     for (const w of a.ways) if (!(ways.get(w.id)?.version > w.version)) ways.set(w.id, w);
   }
   S.known = { points, ways };
-  view?.set('ways', [...ways.values()].map(w => line(w.geom, { id: w.id, highway: w.tags.highway })));
+  S.cutShown = null;
   await reload();
 }
 const at = e => e.coords ? e.coords[0] : [e.lon, e.lat];
@@ -44,12 +45,25 @@ const at = e => e.coords ? e.coords[0] : [e.lon, e.lat];
 const visible = e => e.status !== 'done' || !S.areas.some(a => a.saved > e.sentAt + 600000 && inside(at(e), a.bbox));
 const open = () => S.edits.filter(e => e.status !== 'done');
 
+/** The saved paths, without the sections that were removed since the area was saved. */
+function drawWays() {
+  const cuts = S.edits.filter(e => e.kind === 'cut-way' && e.action === 'gone' && e.status === 'done' && visible(e)), key = cuts.map(e => e.id).join();
+  if (S.cutShown === key) return;
+  S.cutShown = key;
+  view.set('ways', [...S.known.ways.values()].flatMap(w => {
+    let keep = [[0, Infinity]];
+    for (const c of cuts) if (c.osmId === w.id) { const rest = c.whole ? [] : withoutSection(w.geom, c.coords); keep = keep.flatMap(([a, b]) => rest.map(([x, y]) => [Math.max(a, x), Math.min(b, y)])).filter(([a, b]) => b - a > 1); }
+    return keep.map(([a, b]) => line(b === Infinity ? w.geom : sliceLine(w.geom, a, b), { id: w.id, highway: w.tags.highway }));
+  }));
+}
 function draw() {
   if (!view) return;
+  drawWays();
   const mine = S.edits.filter(visible), touched = new Set(mine.filter(e => /-point$/.test(e.kind) && e.osmId).map(e => 'node' + e.osmId));
   view.set('points', [...S.known.points.entries()].filter(([k]) => !touched.has(k)).map(([key, p]) => { const t = pointPreset(p.tags); return dot([p.lon, p.lat], { key, icon: `${t?.water ? 'water' : 'place'}-${t?.icon || 'note'}` }); }));
   const tone = e => e.status === 'done' ? 'sent' : e.status === 'review' ? 'review' : 'mine';
   view.set('mylines', mine.flatMap(e => {
+    if (e.kind === 'cut-way' && e.action === 'gone' && e.status === 'done') return [];
     const coords = e.coords || (e.kind === 'edit-way' && S.known.ways.get(e.osmId)?.geom);
     return coords ? [line(coords, { edit: e.id, state: e.status })] : [];
   }));
@@ -215,7 +229,7 @@ function pointForm(type, { at: start, edit, osm }) {
   ], { onClose: stopPlacing });
   startPlacing(start);
 }
-function noteForm({ at: start, edit, text = '' }) {
+function noteForm({ at: start, edit, text = '', replaces }) {
   const input = h('textarea', { rows: 3, maxLength: 1500, dir: 'auto', value: edit?.text || text, placeholder: 'For example: the bridge is gone, the path ends at a fence' });
   sheet('Leave a note', [
     h('p', { className: 'hint' }, 'Other mappers read the note and correct the map. Everyone can see it.'),
@@ -224,7 +238,11 @@ function noteForm({ at: start, edit, text = '' }) {
       const value = input.value.trim(), [lon, lat] = crossAt();
       if (!value) return input.focus();
       closeSheet();
-      if (edit) { if (await stillMine(edit)) await add({ ...edit, text: value, lon, lat, status: 'waiting', problem: null }); } else undoable(await add({ kind: 'note', text: value, lon, lat }), 'Note saved');
+      if (edit) { if (await stillMine(edit)) await add({ ...edit, text: value, lon, lat, status: 'waiting', problem: null }); } else {
+        const note = await add({ kind: 'note', text: value, lon, lat });
+        if (note && replaces && await stillMine(replaces)) { await db.remove('edits', replaces.id); await reload(); }
+        undoable(note, 'Note saved');
+      }
     }) }, 'Save note')),
   ], { onClose: stopPlacing });
   startPlacing(start);
@@ -259,14 +277,76 @@ function waySheet(w, tapped) {
   const known = pathPreset(w.tags), values = {};
   view.set('section', [line(w.geom)]);
   sheet(describe(w.tags), [
+    h('button', { className: 'plain wide', onclick: () => cutStart(w, tapped) }, 'Gone, closed or overgrown', h('small', {}, 'The whole path, or just a section of it')),
     known ? [fieldsFor(known.fields, w.tags, (k, v) => { values[k] = v; }),
       h('div', { className: 'row' }, h('button', { className: 'main', onclick: guard(async () => {
         const tags = applyFields(w.tags, values);
         closeSheet();
         if (Object.keys({ ...tags, ...w.tags }).some(k => tags[k] !== w.tags[k])) undoable(await add({ kind: 'edit-way', osmId: w.id, base: { tags: w.tags }, tags, lon: tapped[0], lat: tapped[1] }), 'Change saved');
       }) }, 'Save details'))] : h('p', {}, 'Details of roads are not changed here.'),
-    h('button', { className: 'plain wide', onclick: () => noteForm({ at: tapped, text: '' }) }, 'Something is wrong here', h('small', {}, 'Leave a note, for example when the path is closed or gone')),
+    h('button', { className: 'plain wide', onclick: () => noteForm({ at: tapped, text: '' }) }, 'Something else is wrong', h('small', {}, 'Leave a note for other mappers')),
   ], { onClose: () => view.set('section', []) });
+}
+
+// ---------- a path or a section of it is gone, closed or overgrown ----------
+const middle = coords => { const half = lineLength(coords) / 2; return sliceLine(coords, 0, half).at(-1).map(round7); };
+const waitingCuts = w => S.edits.filter(e => e.kind === 'cut-way' && e.osmId === w.id && visible(e));
+
+/** Marks where the section starts and then where it ends. The ring snaps to the path. */
+function cutStart(w, tapped) {
+  const data = nearbyData(w.geom), ring = w.nodes.length > 3 && w.nodes[0] === w.nodes.at(-1);
+  const mark = (from, at) => {
+    const info = h('p', {}), next = h('button', { className: 'main' }, from ? 'It ends here' : 'It starts here');
+    let spot = null, coords = null;
+    const update = () => {
+      const hit = onWay(w, crossAt(), data);
+      spot = hit && hit.d < 40 ? hit.lonlat.map(round7) : null;
+      coords = spot && from && distance(spot, from) > 1 ? sectionLine(w, { from, to: spot }, data) : null;
+      const length = coords ? lineLength(coords) : 0;
+      view.set('section', from ? coords ? [line(coords)] : [] : [line(w.geom)]);
+      view.set('joins', [from, spot].filter(Boolean).map((p, i) => dot(p, { open: from ? i === 1 : true })));
+      info.textContent = !spot ? 'The ring is not on the path. Move the map back to it.' : !from ? 'Move the map until the ring is where the section starts.' : length < 10 ? 'Now move the map along the path to where the section ends.' : `${km(length)} marked.${ring ? ' On a round path the shorter side is meant.' : ''}`;
+      next.disabled = from ? length < 10 : !spot;
+    };
+    next.onclick = () => from ? cutForm(w, { from: coords[0], to: coords.at(-1), whole: false, coords }) : mark(spot, spot);
+    const here = gps.fix && gps.fix.accuracy < 30 ? [gps.fix.lon, gps.fix.lat] : null, near = here && onWay(w, here, data)?.d < 40;
+    sheet(from ? 'Where does it end?' : 'Where does it start?', [
+      info,
+      near && h('button', { className: 'plain wide', onclick: () => centreCross(here, 17) }, 'Go to where I am'),
+      !from && !waitingCuts(w).length && h('button', { className: 'plain wide', onclick: () => cutForm(w, { from: w.geom[0], to: w.geom.at(-1), whole: true, coords: w.geom }) }, `The whole path, ${km(lineLength(w.geom))}`, h('small', {}, 'Only the marked line. A long path often has several pieces on the map')),
+      h('div', { className: 'row' }, from && h('button', { className: 'plain', onclick: () => mark(null, from) }, 'Back'), next),
+    ], { onClose: () => { view.map.off('move', update); stopPlacing(); view.set('section', []); view.set('joins', []); } });
+    startPlacing(at);
+    view.map.on('move', update);
+    requestAnimationFrame(update);
+  };
+  mark(null, tapped);
+}
+
+function cutForm(w, part) {
+  const apart = (line, p) => { const data = { nodes: new Map(line.map((q, i) => [i, { id: i, lon: q[0], lat: q[1] }])) }; return onWay({ nodes: line.map((_, i) => i) }, p, data).d; };
+  if (waitingCuts(w).some(e => apart(part.coords, middle(e.coords)) < 1 || apart(e.coords, middle(part.coords)) < 1)) { closeSheet(); return toast('You already changed a part of this section. Look under Changes.'); }
+  let action = null;
+  const warning = h('p', { className: 'problem', dir: 'auto', hidden: true }), save = h('button', { className: 'main', disabled: true }, 'Save'), types = h('div');
+  const pick = a => {
+    action = a; save.disabled = !a;
+    save.textContent = a === 'gone' ? 'Remove from the map' : 'Save';
+    warning.hidden = a !== 'gone' || !w.routes?.length;
+    types.replaceChildren(...Object.entries(ACTIONS).map(([id, t]) => h('button', { type: 'button', className: 'type wide', ariaPressed: String(id === a), onclick: () => pick(id) }, h('span', {}, t.label, h('small', {}, t.hint)))));
+  };
+  if (w.routes?.length) warning.textContent = `This belongs to the marked trail ${w.routes.map(r => `“${r}”`).join(', ')}. Removing it leaves a gap in the trail. If the trail still goes here, choose “Closed” or “Overgrown”, or leave a note.`;
+  pick(null);
+  save.onclick = guard(async () => {
+    if (action === 'gone' && w.routes?.length && !confirm(`This is part of the marked trail “${w.routes[0]}”. Remove it from the map for everyone?`)) return;
+    closeSheet();
+    undoable(await add({ kind: 'cut-way', action, osmId: w.id, base: { tags: w.tags }, tags: w.tags, ...part, length: lineLength(part.coords), ...(action === 'gone' ? { routesSeen: w.routes || [] } : {}) }), action === 'gone' ? 'Will be removed from the map' : 'Change saved');
+  });
+  sheet('What is it like?', [
+    h('p', {}, `${describe(w.tags)}, ${km(lineLength(part.coords))}. Say only what you saw yourself.`), warning, types,
+    h('div', { className: 'row' }, h('button', { className: 'plain', onclick: () => cutStart(w, part.from) }, 'Back'), save),
+  ], { onClose: () => view.set('section', []) });
+  view.set('section', [line(part.coords)]);
+  view.fit(boundsOf(part.coords), $('sheet').offsetHeight - $('bar').offsetHeight);
 }
 
 // ---------- tracks: finding and adding missing paths ----------
@@ -380,7 +460,7 @@ function pathForm(section, { title, next, edit }) {
 
 // ---------- changes ----------
 const TITLES = { 'add-point': 'New', 'edit-point': 'Changed', 'delete-point': 'Remove', 'add-path': 'New', 'edit-way': 'Changed', note: 'Note' };
-const titleOf = e => e.kind === 'note' ? `Note: ${e.text.slice(0, 80)}` : `${TITLES[e.kind]}: ${describe(e.tags)}${e.coords ? `, ${km(lineLength(e.coords))}` : ''}`;
+const titleOf = e => e.kind === 'note' ? `Note: ${e.text.slice(0, 80)}` : `${TITLES[e.kind] || ACTIONS[e.action].label}: ${describe(e.tags)}${e.coords ? `, ${km(lineLength(e.coords))}` : ''}`;
 function outbox() {
   const waiting = open().sort((a, b) => b.created - a.created), sent = S.edits.filter(e => e.status === 'done').sort((a, b) => b.sentAt - a.sentAt);
   const show = e => { closeSheet(); S.follow = false; $('locate').classList.remove('on'); view.fit(boundsOf(e.coords || [[e.lon, e.lat]], 60)); };
@@ -389,7 +469,8 @@ function outbox() {
   const item = e => h('div', { className: 'item' }, h('b', { dir: 'auto' }, titleOf(e)),
     e.status === 'review' ? h('p', { className: 'problem' }, e.problem) : h('small', {}, e.status === 'done' ? `Sent ${new Date(e.sentAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : e.status === 'sending' ? 'Being sent' : 'Waiting'),
     h('div', { className: 'links' }, h('button', { onclick: () => show(e) }, 'Show'),
-      e.status === 'review' && h('button', { onclick: guard(async () => { if (await stillMine(e)) await add({ ...e, status: 'waiting', force: true, problem: null }); outbox(); send(true); }) }, 'Send anyway'),
+      e.status === 'review' && e.final && h('button', { onclick: () => noteForm({ at: middle(e.coords), replaces: e, text: `Path ${{ gone: 'no longer exists', closed: 'is closed', overgrown: 'is overgrown' }[e.action]} here, for about ${km(e.length)}. Checked on foot.` }) }, 'Leave a note instead'),
+      e.status === 'review' && !e.final && h('button', { onclick: guard(async () => { if (await stillMine(e)) await add({ ...e, status: 'waiting', force: true, problem: null }); outbox(); send(true); }) }, 'Send anyway'),
       (e.status === 'waiting' || e.status === 'review') && (/^(add-|note)/.test(e.kind)) && h('button', { onclick: () => change(e) }, 'Change'),
       (e.status === 'waiting' || e.status === 'review') && h('button', { onclick: () => drop(e) }, 'Delete'),
       e.status === 'done' && e.changeset && S.account?.server === 'live' && h('a', { href: `https://www.openstreetmap.org/changeset/${e.changeset}`, target: '_blank', rel: 'noopener', style: 'padding:10px 0' }, 'View on OpenStreetMap')));
@@ -475,7 +556,7 @@ function about() {
   const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
   sheet('Help and about', [
     h('p', { className: 'label' }, 'On a hike'),
-    h('p', {}, 'Before you go, save the area. On the way, use Add point for water, gates and other places, or tap one on the map to correct it. Use Record path where the map shows nothing.'),
+    h('p', {}, 'Before you go, save the area. On the way, use Add point for water, gates and other places, or tap one on the map to correct it. Use Record path where the map shows nothing. Tap a path to say that it, or a section of it, is gone, closed or overgrown.'),
     h('p', { className: 'label' }, 'What to send'),
     h('p', {}, 'Only what you saw yourself. The satellite picture in this app may be used to find the exact spot, but it can be some years old and shifted by a few metres. Do not copy from other maps or signboards with maps: their owners do not allow it. Do not add paths that you made yourself across open ground.'),
     h('p', { className: 'label' }, 'Your data'),

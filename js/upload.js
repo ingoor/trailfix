@@ -4,7 +4,7 @@ import { pointPreset } from './tags.js';
 import { ApiError } from './api.js';
 import { distance, round7 } from './geo.js';
 
-export const VERSION = '1.1.1';
+export const VERSION = '1.2.0';
 /** Edits stay on the device this long, so that a mistake can still be corrected. */
 export const GRACE = 2 * 60 * 1000;
 
@@ -19,6 +19,9 @@ export function commentFor(edits) {
   if (of('add-path').length) parts.push(`add ${count(of('add-path').length, 'missing path')}`);
   if (of('edit-point', 'edit-way').length) parts.push(`update ${count(of('edit-point', 'edit-way').length, 'feature')}`);
   if (of('delete-point').length) parts.push(`remove ${count(of('delete-point').length, 'place')} no longer there`);
+  const gone = of('cut-way').filter(e => e.action === 'gone').length, marked = of('cut-way').length - gone;
+  if (gone) parts.push(`remove ${count(gone, 'path section')} that no longer exist${gone === 1 ? 's' : ''}`);
+  if (marked) parts.push(`mark ${count(marked, 'path section')} as closed or overgrown`);
   const text = parts.join(', ') + ', surveyed on foot';
   return text[0].toUpperCase() + text.slice(1);
 }
@@ -29,8 +32,8 @@ const place = e => e.coords ? e.coords[0] : [e.lon, e.lat];
 function traceOf(change) {
   const node = change.create.nodes[0];
   if (node) return { lat: round7(node.lat), lon: round7(node.lon) };
-  const el = change.modify.ways[0] || change.modify.nodes[0] || change.remove.nodes[0];
-  return { type: change.modify.ways[0] ? 'way' : 'node', id: el.id };
+  const way = change.modify.ways[0] || change.remove.ways[0], el = way || change.modify.nodes[0] || change.remove.nodes[0];
+  return { type: way ? 'way' : 'node', id: el.id };
 }
 export function wasStored(xml, trace) {
   for (const [, type, attrs] of xml.matchAll(/<(node|way)\b([^>]*)>/g)) {
@@ -95,7 +98,7 @@ export async function runQueue({ store, api, now = Date.now, ignoreGrace = false
       const stop = why => { result.stopped = why; result.waiting += due.length - i; };
       const answered = e instanceof ApiError;
       if (answered ? [400, 404, 409, 410, 412, 413].includes(e.status) : !uploading) {
-        await store.save({ ...edit, status: 'review', attempt: null, problem: e.message, needsPath: e instanceof NeedsPath });
+        await store.save({ ...edit, status: 'review', attempt: null, problem: e.message, needsPath: e instanceof NeedsPath, final: !!e.final });
         result.review++;
         continue;
       }

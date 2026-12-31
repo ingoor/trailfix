@@ -1,10 +1,14 @@
 // Turns one edit made in the field into an OpenStreetMap change, checked against the map as it is now.
 import { distance, round7, boundsOf } from './geo.js';
 import { pointPreset, keysOf, POINTS } from './tags.js';
+import { findWay, planCut, CHANGED } from './cut.js';
 import { planPath, planOnWay, mappedShare } from './paths.js';
 
 /** The map changed in a way that needs a decision by the user. */
-export class NeedsReview extends Error {}
+export class NeedsReview extends Error {
+  /** final: sending it anyway is not possible. */
+  constructor(text, final = false) { super(text); this.final = final; }
+}
 /** A gate on a path that is not on the map yet. It is tried again when a new path is saved. */
 export class NeedsPath extends NeedsReview {}
 
@@ -23,7 +27,7 @@ export function mergeTags(base, mine, current, force) {
 }
 
 const equalTags = (a, b) => Object.keys({ ...a, ...b }).every(k => same(a[k], b[k]));
-const empty = () => ({ create: { nodes: [], ways: [] }, modify: { nodes: [], ways: [] }, remove: { nodes: [] } });
+const empty = () => ({ create: { nodes: [], ways: [] }, modify: { nodes: [], ways: [], relations: [] }, remove: { nodes: [], ways: [] } });
 
 /** Returns a change, or null when the map already says what the edit wants. */
 export async function planEdit(edit, api) {
@@ -90,6 +94,14 @@ export async function planEdit(edit, api) {
     change.modify.ways = plan.changedWays;
     return change;
   }
+  if (edit.kind === 'cut-way') {
+    const data = await api.map(boundsOf(edit.coords, 400)), way = findWay(edit, data);
+    if (!way) {
+      if (edit.action === 'gone' && !await api.element('way', edit.osmId)) return null;
+      throw new NeedsReview(CHANGED, true);
+    }
+    return planCut(edit, way, data, (text, final) => { throw new NeedsReview(text, final); }, mergeTags);
+  }
   throw new Error('Unknown edit: ' + edit.kind);
 }
 
@@ -100,10 +112,11 @@ export function changeXml(change, changeset) {
   const head = el => `id="${el.id}" changeset="${changeset}"${el.version ? ` version="${el.version}"` : ''}`;
   const node = n => `<node ${head(n)} lat="${round7(n.lat).toFixed(7)}" lon="${round7(n.lon).toFixed(7)}">${tagsXml(n.tags)}</node>`;
   const way = w => `<way ${head(w)}>${w.nodes.map(id => `<nd ref="${id}"/>`).join('')}${tagsXml(w.tags)}</way>`;
+  const relation = r => `<relation ${head(r)}>${r.members.map(m => `<member type="${m.type}" ref="${m.ref}" role="${esc(m.role || '')}"/>`).join('')}${tagsXml(r.tags)}</relation>`;
   const part = (name, body) => body ? `<${name}>${body}</${name}>` : '';
-  // New nodes come first: ways may only refer to nodes that were sent before them.
+  // Ways are deleted before the nodes that they use. New nodes come first: ways may only refer to nodes that were sent before them.
   return `<osmChange version="0.6" generator="Trailfix">` +
     part('create', change.create.nodes.map(node).join('') + change.create.ways.map(way).join('')) +
-    part('modify', change.modify.nodes.map(node).join('') + change.modify.ways.map(way).join('')) +
-    part('delete', change.remove.nodes.map(node).join('')) + `</osmChange>`;
+    part('modify', change.modify.nodes.map(node).join('') + change.modify.ways.map(way).join('') + (change.modify.relations || []).map(relation).join('')) +
+    part('delete', (change.remove.ways || []).map(way).join('') + change.remove.nodes.map(node).join('')) + `</osmChange>`;
 }

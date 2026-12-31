@@ -33,20 +33,19 @@ export class OsmApi {
 
   /** Everything in a box. A box with too much in it is split into four. */
   async map(b, depth = 0) {
-    const data = { nodes: new Map(), ways: new Map() };
+    const data = { nodes: new Map(), ways: new Map(), relations: new Map() };
     try {
       const { elements } = await this.json(`/map.json?bbox=${b.map(v => v.toFixed(7)).join(',')}`);
       for (const el of elements) {
         if (el.type === 'node') data.nodes.set(el.id, { ...el, tags: el.tags || {} });
-        else if (el.type === 'way') data.ways.set(el.id, { ...el, tags: el.tags || {} });
+        else if (el.type === 'way' || el.type === 'relation') data[el.type + 's'].set(el.id, { ...el, tags: el.tags || {} });
       }
     } catch (e) {
       if (e.status !== 400 || depth > 3) throw e;
       const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2;
       for (const q of [[b[0], b[1], x, y], [x, b[1], b[2], y], [b[0], y, x, b[3]], [x, y, b[2], b[3]]]) {
         const part = await this.map(q, depth + 1);
-        for (const [k, v] of part.nodes) data.nodes.set(k, v);
-        for (const [k, v] of part.ways) data.ways.set(k, v);
+        for (const kind of ['nodes', 'ways', 'relations']) for (const [k, v] of part[kind]) data[kind].set(k, v);
       }
     }
     return data;

@@ -7,9 +7,10 @@ const tagsOf = s => Object.fromEntries([...s.matchAll(/<tag ([^>]*)\/>/g)].map(m
 class Fail extends Error { constructor(status, text) { super(text); this.status = status; } }
 
 export class MockOsm {
-  constructor() { this.nodes = new Map(); this.ways = new Map(); this.changesets = new Map(); this.notes = []; this.next = 1000; this.codes = new Map(); this.loseAnswer = 0; this.down = false; }
+  constructor() { this.nodes = new Map(); this.ways = new Map(); this.relations = new Map(); this.changesets = new Map(); this.notes = []; this.next = 1000; this.codes = new Map(); this.loseAnswer = 0; this.down = false; }
   node(id, lon, lat, tags = {}) { this.nodes.set(id, { type: 'node', id, lon, lat, version: 1, tags }); return id; }
   way(id, nodes, tags) { this.ways.set(id, { type: 'way', id, nodes, version: 1, tags }); return id; }
+  relation(id, members, tags) { this.relations.set(id, { type: 'relation', id, members, version: 1, tags }); return id; }
   /** For OsmApi: a fetch that answers from memory. */
   fetch = async (url, { method = 'GET', headers = {}, body } = {}) => {
     if (this.down) throw new TypeError('Failed to fetch');
@@ -38,7 +39,8 @@ export class MockOsm {
       if (hit.size > (this.maxNodes || 50000)) throw new Fail(400, 'You requested too many nodes');
       const ways = [...this.ways.values()].filter(x => x.nodes.some(id => hit.has(id)));
       for (const x of ways) x.nodes.forEach(id => hit.add(id));
-      return { elements: [...[...hit].map(id => this.nodes.get(id)), ...ways] };
+      const ids = new Set(ways.map(x => x.id)), relations = [...this.relations.values()].filter(r => r.members.some(m => m.type === 'way' ? ids.has(m.ref) : hit.has(m.ref)));
+      return { elements: [...[...hit].map(id => this.nodes.get(id)), ...ways, ...relations] };
     }
     if ((m = path.match(/^\/node\/(\d+)\/ways\.json$/))) return { elements: [...this.ways.values()].filter(x => x.nodes.includes(+m[1])) };
     if ((m = path.match(/^\/(node|way)\/(\d+)\.json$/))) { const el = this[m[1] + 's'].get(+m[2]); if (!el) throw new Fail(410, 'gone'); return { elements: [el] }; }
@@ -56,12 +58,12 @@ export class MockOsm {
     throw new Fail(404, 'no route ' + path);
   }
   upload(csId, cs, xml) {
-    const nodes = new Map(this.nodes), ways = new Map(this.ways), ids = {}, diff = [];
+    const nodes = new Map(this.nodes), ways = new Map(this.ways), relations = new Map(this.relations), ids = {}, diff = [];
     let stored = '';
     for (const [, action, content] of xml.matchAll(/<(create|modify|delete)>([\s\S]*?)<\/\1>/g)) {
       stored += `<${action}>`;
-      for (const [, type, head, inner] of content.matchAll(/<(node|way) ([^>]*)>([\s\S]*?)<\/\1>/g)) {
-        const a = attrsOf(head), tags = tagsOf(inner), store = type === 'node' ? nodes : ways;
+      for (const [, type, head, inner] of content.matchAll(/<(node|way|relation) ([^>]*)>([\s\S]*?)<\/\1>/g)) {
+        const a = attrsOf(head), tags = tagsOf(inner), store = { node: nodes, way: ways, relation: relations }[type];
         if (+a.changeset !== csId) throw new Fail(409, 'Changeset mismatch');
         let id = +a.id, version = 1;
         if (action === 'create') { if (id >= 0) throw new Fail(400, 'Placeholder must be negative'); id = this.next++; ids[type + a.id] = id; }
@@ -71,8 +73,13 @@ export class MockOsm {
           if (cur.version !== +a.version) throw new Fail(409, `Version mismatch: Provided ${a.version}, server had: ${cur.version} of ${type} ${id}`);
           version = cur.version + 1;
         }
-        if (action === 'delete') { if ([...ways.values()].some(x => x.nodes.includes(id))) throw new Fail(412, `Node ${id} is still used by ways`); store.delete(id); }
+        if (action === 'delete') { if (type === 'way' ? [...relations.values()].some(r => r.members.some(m => m.type === 'way' && m.ref === id)) : false) throw new Fail(412, `Way ${id} is still used by relations`); if (type === 'node' && [...ways.values()].some(x => x.nodes.includes(id))) throw new Fail(412, `Node ${id} is still used by ways`); store.delete(id); }
         else if (type === 'node') store.set(id, { type, id, lat: +a.lat, lon: +a.lon, version, tags });
+        else if (type === 'relation') {
+          const members = [...inner.matchAll(/<member ([^>]*)\/>/g)].map(m => attrsOf(m[1])).map(m => ({ type: m.type, ref: +m.ref < 0 ? ids[m.type + m.ref] : +m.ref, role: m.role }));
+          if (members.some(m => m.type === 'way' && !ways.has(m.ref) && relations.get(id).members.every(o => o.ref !== m.ref))) throw new Fail(412, 'Relation needs members that do not exist');
+          store.set(id, { type, id, members, version, tags });
+        }
         else {
           const refs = [...inner.matchAll(/<nd ref="(-?\d+)"\/>/g)].map(r => +r[1]).map(r => r < 0 ? ids['node' + r] : r);
           if (refs.length < 2 || refs.length > 2000) throw new Fail(400, 'Bad number of nodes');
@@ -84,7 +91,7 @@ export class MockOsm {
       }
       stored += `</${action}>`;
     }
-    this.nodes = nodes; this.ways = ways; cs.xml += stored;
+    this.nodes = nodes; this.ways = ways; this.relations = relations; cs.xml += stored;
     return `<diffResult>${diff.join('')}</diffResult>`;
   }
 }
