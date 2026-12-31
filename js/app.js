@@ -111,6 +111,20 @@ $('locate').onclick = () => {
   else toast(gps.error === 'denied' ? 'Your position is blocked. Allow it in the browser settings for this page.' : 'Searching for your position…');
 };
 
+// ---------- satellite picture ----------
+function showSatellite(on) {
+  S.satellite = on;
+  view.satellite(on);
+  $('sat').ariaPressed = String(on);
+  $('sat').querySelector('span').textContent = on ? 'Map' : 'Satellite';
+}
+$('sat').onclick = () => {
+  if (!view) return;
+  showSatellite(!S.satellite);
+  db.setSetting('satellite', S.satellite).catch(() => {});
+  if (S.satellite && !navigator.onLine) toast('The satellite picture needs a connection. Until then you see the normal map.');
+};
+
 $('b-rec').onclick = guard(async () => {
   if (gps.recording) {
     if (!confirm('Stop recording?')) return;
@@ -142,7 +156,7 @@ function centreCross(lonlat, zoom) {
 }
 function startPlacing(lonlat) {
   S.placing = true; $('cross').hidden = false;
-  requestAnimationFrame(() => centreCross(lonlat || (gps.fix && gps.fix.accuracy < 60 ? [gps.fix.lon, gps.fix.lat] : view.map.getCenter().toArray()), 17));
+  requestAnimationFrame(() => centreCross(lonlat || (gps.fix && gps.fix.accuracy < 60 ? [gps.fix.lon, gps.fix.lat] : view.map.getCenter().toArray()), S.satellite ? 18 : 17));
 }
 function stopPlacing() { S.placing = false; $('cross').hidden = true; }
 const typeButton = (t, onclick, pressed) => h('button', { type: 'button', className: 'type', onclick, ariaPressed: pressed == null ? null : String(pressed) }, h('i', { className: t.water ? 'water' : t.id === 'note' ? 'note' : '', html: svg(t.icon || 'path') }), h('span', {}, t.label, t.hint ? h('small', {}, t.hint) : ''));
@@ -160,7 +174,7 @@ function addSheet() {
 }
 
 const add = guard(async edit => {
-  const now = Date.now(), full = { id: crypto.randomUUID(), created: now, status: 'waiting', ...edit, changed: now };
+  const now = Date.now(), full = { id: crypto.randomUUID(), created: now, status: 'waiting', ...edit, imagery: !!edit.imagery || (S.satellite && navigator.onLine), changed: now };
   await db.put('edits', full);
   if (full.kind === 'add-path') for (const e of S.edits) if (e.status === 'review' && e.needsPath) await db.put('edits', { ...e, status: 'waiting', needsPath: false, problem: null, changed: now });
   await reload();
@@ -463,11 +477,11 @@ function about() {
     h('p', { className: 'label' }, 'On a hike'),
     h('p', {}, 'Before you go, save the area. On the way, use Add point for water, gates and other places, or tap one on the map to correct it. Use Record path where the map shows nothing.'),
     h('p', { className: 'label' }, 'What to send'),
-    h('p', {}, 'Only what you saw yourself. Do not copy from other maps or signboards with maps: their owners do not allow it. Do not add paths that you made yourself across open ground.'),
+    h('p', {}, 'Only what you saw yourself. The satellite picture in this app may be used to find the exact spot, but it can be some years old and shifted by a few metres. Do not copy from other maps or signboards with maps: their owners do not allow it. Do not add paths that you made yourself across open ground.'),
     h('p', { className: 'label' }, 'Your data'),
     h('p', {}, 'Tracks stay on this device. OpenStreetMap receives only the changes you save, under your OpenStreetMap name, and they are public. Clearing the browser data deletes everything that was not sent.'),
     h('p', { className: 'label' }, 'Credits'),
-    h('p', { className: 'hint' }, 'Map data ', link('https://www.openstreetmap.org/copyright', '© OpenStreetMap contributors'), ' (ODbL). Background map ', link('https://openfreemap.org', 'OpenFreeMap'), ' © ', link('https://openmaptiles.org', 'OpenMapTiles'), ', style based on OSM Liberty (CC BY 4.0). Map display MapLibre GL JS (BSD). Not run or endorsed by the OpenStreetMap Foundation.'),
+    h('p', { className: 'hint' }, 'Map data ', link('https://www.openstreetmap.org/copyright', '© OpenStreetMap contributors'), ' (ODbL). Background map ', link('https://openfreemap.org', 'OpenFreeMap'), ' © ', link('https://openmaptiles.org', 'OpenMapTiles'), ', style based on OSM Liberty (CC BY 4.0). Satellite pictures Esri World Imagery. Map display MapLibre GL JS (BSD). Not run or endorsed by the OpenStreetMap Foundation.'),
     h('p', { className: 'hint' }, `Trailfix ${VERSION}`),
   ], { tall: true });
 }
@@ -489,6 +503,7 @@ async function start() {
   const map = view.map;
   // Map data that was only loaded to compare a track gets old and is loaded again when it is needed.
   for (const a of await db.all('areas')) if (a.hidden && Date.now() - a.saved > 14 * 864e5) await db.remove('areas', a.id);
+  showSatellite(await db.setting('satellite', false));
   await reloadAreas();
   map.on('moveend', () => db.setSetting('view', { center: map.getCenter().toArray(), zoom: map.getZoom() }).catch(() => {}));
   map.on('dragstart', () => { S.follow = false; $('locate').classList.remove('on'); });
@@ -504,7 +519,7 @@ async function start() {
   if (signedIn) { toast(`Signed in as ${signedIn.name}`); }
   if (await gps.resume()) { S.follow = true; recBar(); toast('The recording goes on.'); }
   else if ((await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null))?.state === 'granted') gps.start();
-  addEventListener('online', () => { showStatus(); send(); });
+  addEventListener('online', () => { showStatus(); send(); if (S.satellite) view.retrySatellite(); });
   addEventListener('offline', showStatus);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { gps.keepAwake(); reload().then(() => send()); } });
   setInterval(send, 30000);

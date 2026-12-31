@@ -4,7 +4,7 @@ import { pointPreset } from './tags.js';
 import { ApiError } from './api.js';
 import { distance, round7 } from './geo.js';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.1.0';
 /** Edits stay on the device this long, so that a mistake can still be corrected. */
 export const GRACE = 2 * 60 * 1000;
 
@@ -78,7 +78,7 @@ export async function runQueue({ store, api, now = Date.now, ignoreGrace = false
         if (open && distance(open.at, place(edit)) > 50000) await close();
         if (!open) {
           const batch = due.slice(i).filter(e => e.kind !== 'note' && distance(place(edit), place(e)) <= 50000);
-          open = { at: place(edit), id: await api.openChangeset({ created_by: `Trailfix ${VERSION}`, comment: commentFor(batch), source: 'survey;GPS' }) };
+          open = { at: place(edit), id: await api.openChangeset({ created_by: `Trailfix ${VERSION}`, comment: commentFor(batch), source: 'survey;GPS', ...(batch.some(e => e.imagery) ? { imagery_used: 'Esri World Imagery' } : {}) }) };
         }
         await store.save({ ...edit, status: 'sending', attempt: { changeset: open.id, trace: traceOf(change) } });
         uploading = true;

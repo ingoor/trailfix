@@ -1,6 +1,6 @@
 'use strict';
 /* Keeps the app and the saved maps on the device. Raise CACHE with every release (with VERSION in js/upload.js). */
-const CACHE = 'trailfix-app-1.0.1', SAVED = 'trailfix-map', SEEN = 'trailfix-seen', MAP_HOST = 'https://tiles.openfreemap.org';
+const CACHE = 'trailfix-app-1.1.0', SAVED = 'trailfix-map', SEEN = 'trailfix-seen', MAP_HOST = 'https://tiles.openfreemap.org';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'style/map.json', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'vendor/maplibre-gl.mjs', 'vendor/maplibre-gl-worker.mjs', 'vendor/maplibre-gl.css',
   ...['geo', 'tags', 'paths', 'changes', 'api', 'upload', 'config', 'db', 'send', 'auth', 'tiles', 'area', 'gpx', 'gps', 'icons', 'map', 'ui', 'app'].map(f => `js/${f}.js`)];

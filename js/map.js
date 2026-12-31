@@ -1,10 +1,19 @@
 // The map: background, saved paths and places, own changes, track and position.
-import { Map as GlMap, Marker, ScaleControl, AttributionControl, setWorkerUrl } from '../vendor/maplibre-gl.mjs';
+import { Map as GlMap, Marker, ScaleControl, AttributionControl, addProtocol, setWorkerUrl } from '../vendor/maplibre-gl.mjs';
 import { symbol } from './icons.js';
 import { POINTS } from './tags.js';
 
 setWorkerUrl(new URL('../vendor/maplibre-gl-worker.mjs', import.meta.url).href);
 export const COLORS = { water: '#1769aa', place: '#5b6b3a', mine: '#d9480f', review: '#b00020', sent: '#2b8a3e' };
+// Esri lets OpenStreetMap editors trace from this imagery (https://wiki.openstreetmap.org/wiki/Esri), but not store it.
+const IMAGERY = 'https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile/';
+// Where there is no sharper picture, "not found" makes the map enlarge the next coarser one.
+addProtocol('imagery', async ({ url }, { signal }) => {
+  const res = await fetch(url.replace('imagery://', IMAGERY) + '?blankTile=false', { signal }).catch(e => { if (signal.aborted) throw e; });
+  if (!res?.ok) throw Object.assign(new Error('No picture here'), { status: 404 });
+  return { data: await res.arrayBuffer() };
+});
+const TILES = ['imagery://{z}/{y}/{x}'];
 const empty = { type: 'FeatureCollection', features: [] };
 export const line = (coords, properties = {}) => ({ type: 'Feature', properties, geometry: { type: 'LineString', coordinates: coords } });
 export const dot = (at, properties = {}) => ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: at } });
@@ -18,10 +27,15 @@ export async function createMap(container, view) {
   const icons = [...new Set([...POINTS.map(p => p.icon), 'note'])];
   await Promise.all(icons.flatMap(i => Object.entries(COLORS).map(async ([k, c]) => map.addImage(`${k}-${i}`, await symbol(i, c, '#fff'), { pixelRatio: 2 }))));
   for (const id of ['ways', 'points', 'track', 'section', 'mylines', 'mypoints', 'joins', 'box', 'me']) map.addSource(id, { type: 'geojson', data: empty });
+  map.addSource('imagery', { type: 'raster', tiles: TILES, tileSize: 256, maxzoom: 19, attribution: 'Satellite: <a href="https://wiki.openstreetmap.org/wiki/Esri" target="_blank" rel="noopener">Esri</a>, Maxar, Earthstar Geographics' });
+  // Over the drawn map but under its names. Without a connection the drawn map shows through.
+  map.addLayer({ id: 'imagery', type: 'raster', source: 'imagery', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 150 } }, 'waterway_line_label');
   const add = (id, type, source, paint, more = {}) => map.addLayer({ id, type, source, paint, ...more });
   const round = { 'line-join': 'round', 'line-cap': 'round' }, wide = (a, b) => ['interpolate', ['linear'], ['zoom'], 12, a, 18, b];
   add('box', 'line', 'box', { 'line-color': COLORS.mine, 'line-width': 3, 'line-dasharray': [2, 1] });
-  add('ways', 'line', 'ways', { 'line-color': ['match', ['get', 'highway'], 'track', '#7a4a1d', '#8c2f39'], 'line-width': wide(1.2, 4), 'line-dasharray': [3, 1.2] }, { minzoom: 11, filter: ['match', ['get', 'highway'], ['path', 'track', 'footway', 'steps', 'bridleway', 'cycleway'], true, false] });
+  const paths = ['match', ['get', 'highway'], ['path', 'track', 'footway', 'steps', 'bridleway', 'cycleway'], true, false];
+  add('ways-edge', 'line', 'ways', { 'line-color': '#fff', 'line-opacity': 0.85, 'line-width': wide(2.6, 7) }, { minzoom: 11, filter: paths, layout: { visibility: 'none' } });
+  add('ways', 'line', 'ways', { 'line-color': ['match', ['get', 'highway'], 'track', '#7a4a1d', '#8c2f39'], 'line-width': wide(1.2, 4), 'line-dasharray': [3, 1.2] }, { minzoom: 11, filter: paths });
   add('track', 'line', 'track', { 'line-color': '#6741d9', 'line-width': wide(3, 6), 'line-opacity': 0.75 }, { layout: round });
   add('mylines-edge', 'line', 'mylines', { 'line-color': '#fff', 'line-width': wide(5, 10) }, { layout: round });
   add('mylines', 'line', 'mylines', { 'line-color': ['match', ['get', 'state'], 'done', COLORS.sent, 'review', COLORS.review, COLORS.mine], 'line-width': wide(3, 6) }, { layout: round });
@@ -45,6 +59,9 @@ export async function createMap(container, view) {
       map.getSource('me').setData({ type: 'FeatureCollection', features: [dot([lon, lat])] });
       map.setPaintProperty('me', 'circle-radius', ['interpolate', ['exponential', 2], ['zoom'], 0, 0, 22, accuracy / (0.018661 * Math.cos(lat * Math.PI / 180))]);
     },
+    satellite(on) { for (const id of ['imagery', 'ways-edge']) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'); },
+    /** Asks again for pictures that did not arrive while there was no connection. */
+    retrySatellite: () => map.getSource('imagery').setTiles(TILES),
     /** Shows a box, leaving room for the panel at the bottom. */
     fit: (b, bottom = 0) => map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 90, left: 40, right: 40, bottom: bottom + 40 }, maxZoom: 17, duration: 500 }),
     /** What was tapped, with the generous reach that a thumb needs. */

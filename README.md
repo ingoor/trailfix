@@ -5,6 +5,7 @@ A web app for correcting OpenStreetMap while hiking, also without a connection. 
 - **Points:** add water points, springs, shelters and more, or tap one on the map: still here, moved, dry or gone.
 - **Gates:** new ones are put on the path they stand on, with who can pass: only on foot, anyone, or nobody.
 - **Missing paths:** record a walk, or open a GPX file from a watch. The app compares it with the map, shows the sections that are missing, and joins them to the mapped paths with shared nodes.
+- **Satellite picture:** switched on with one button, to place things exactly. It needs a connection.
 - **Notes:** for everything else, an OpenStreetMap note.
 - **Sending:** changes stay on the device for 2 minutes and are then sent by themselves, or as soon as there is a connection. When somebody else changed the same thing, the app asks first.
 
@@ -40,4 +41,4 @@ The second one serves the app with a simulated OpenStreetMap: open <http://local
 
 ## Credits
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL. Tiles by [OpenFreeMap](https://openfreemap.org), © [OpenMapTiles](https://openmaptiles.org). `style/map.json` is OpenFreeMap's Liberty style, shortened, based on [OSM Liberty](https://github.com/maputnik/osm-liberty) (design CC BY 4.0). `vendor/` is [MapLibre GL JS](https://maplibre.org) 6.23.1 (BSD-3-Clause). Not run or endorsed by the OpenStreetMap Foundation.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL. Tiles by [OpenFreeMap](https://openfreemap.org), © [OpenMapTiles](https://openmaptiles.org). `style/map.json` is OpenFreeMap's Liberty style, shortened, based on [OSM Liberty](https://github.com/maputnik/osm-liberty) (design CC BY 4.0). Satellite pictures: [Esri World Imagery](https://wiki.openstreetmap.org/wiki/Esri), which OpenStreetMap editors may trace from. `vendor/` is [MapLibre GL JS](https://maplibre.org) 6.23.1 (BSD-3-Clause). Not run or endorsed by the OpenStreetMap Foundation.

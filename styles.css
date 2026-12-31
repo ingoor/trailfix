@@ -25,6 +25,7 @@ button { cursor: pointer; touch-action: manipulation; }
 #recbar { top: calc(62px + env(safe-area-inset-top, 0px)); display: flex; align-items: center; gap: 14px; padding: 6px 6px 6px 18px; background: #4c2fae; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #recbar button { border: 0; border-radius: 18px; min-height: 40px; padding: 0 16px; background: #ffffff2b; font-weight: 600; }
 #locate { position: fixed; right: 12px; bottom: calc(var(--bar) + 16px); width: 54px; height: 54px; border: 0; border-radius: 50%; background: var(--paper); box-shadow: 0 2px 8px #0005; display: grid; place-items: center; z-index: 2; }
+#sat { position: fixed; right: 12px; top: calc(120px + env(safe-area-inset-top, 0px)); z-index: 2; width: 64px; height: 58px; padding: 0; border: 0; border-radius: 14px; background: var(--paper); box-shadow: 0 2px 8px #0005; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
 #locate.on { color: #1c7ed6; }
 .has-sheet #locate { display: none; }
 .me { width: 20px; height: 20px; border-radius: 50%; background: #1c7ed6; border: 3px solid #fff; box-shadow: 0 0 5px #0007; }

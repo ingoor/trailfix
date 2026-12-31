@@ -4,4 +4,4 @@
 - Edits go to the real map of the world. Never send test data to openstreetmap.org: use `tests/server.mjs` (`?server=mock`) or the test server (`?server=dev`).
 - Run `node --test tests/test.mjs` before every push.
 - With every release raise `VERSION` (js/upload.js) and `CACHE` (sw.js) together. A new file in `js/` also goes into `FILES` in `sw.js`.
-- Respect the limits of the services: OpenFreeMap allows 3,000 tiles and 50 MB per download with 4 requests at once; tile.openstreetmap.org does not allow offline downloads; the OSM API is only for editing.
+- Respect the limits of the services: OpenFreeMap allows 3,000 tiles and 50 MB per download with 4 requests at once; tile.openstreetmap.org does not allow offline downloads; the OSM API is only for editing. Never store the Esri satellite pictures for offline use, and add no other imagery (Google, Bing without a key) unless the [editor layer index](https://osmlab.github.io/editor-layer-index/) lists it with permission for OpenStreetMap.

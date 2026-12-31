@@ -136,6 +136,7 @@ test('a gate becomes part of the path it stands on', async () => {
   assert.equal(road.nodes.length, 4); assert.deepEqual(node.tags, { barrier: 'gate', foot: 'yes', motor_vehicle: 'private' }); near([node.lon, node.lat], 200, 0, 0.1);
   assert.equal([...o.changesets.values()][0].tags.comment, 'Add 1 gate, surveyed on foot');
 });
+test('changesets say when the satellite picture was used', async () => { const o = world(); await send(o, memory([{ ...water(50, 50), imagery: true }])); assert.equal([...o.changesets.values()][0].tags.imagery_used, 'Esri World Imagery'); });
 test('a gate next to a junction does not close the junction', async () => {
   const o = world(); o.node(5, ...at(500, 300)); o.way(12, [2, 5], { highway: 'path' });
   await send(o, memory([gate(501, 1)])); assert.deepEqual(o.nodes.get(2).tags, {});
