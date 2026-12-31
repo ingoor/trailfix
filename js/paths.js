@@ -97,6 +97,41 @@ function eachBlock(list, fn) {
 }
 
 /**
+ * Puts a point, such as a gate, on the nearest way. Returns { node, isNew, changedWays, distance }, or null without a way close by.
+ * Junctions are avoided: a gate there would close every path that meets in it.
+ */
+export function planOnWay({ lon, lat }, data) {
+  const pl = plane([lon, lat]), users = new Map();
+  let best = null;
+  for (const way of data.ways.values()) {
+    if (!isWalkable(way.tags) || isMotorRoad(way.tags)) continue;
+    for (const id of new Set(way.nodes)) users.set(id, (users.get(id) || 0) + 1);
+    for (let i = 1; i < way.nodes.length; i++) {
+      const a = data.nodes.get(way.nodes[i - 1]), b = data.nodes.get(way.nodes[i]);
+      if (!a || !b || a === b) continue;
+      const pa = pl.to([a.lon, a.lat]), pb = pl.to([b.lon, b.lat]), hit = nearestOnSegment([0, 0], pa, pb);
+      if (hit.d <= JOIN && (!best || hit.d < best.d)) best = { ...hit, a, b, pa, pb };
+    }
+  }
+  if (!best) return null;
+  const { a, b, pa, pb } = best, len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+  for (const [node, gap] of [[a, best.t * len], [b, (1 - best.t) * len]]) {
+    if (gap <= REUSE && users.get(node.id) === 1 && !Object.keys(node.tags || {}).length) return { node, isNew: false, changedWays: [], distance: best.d };
+  }
+  const room = Math.min(REUSE + 1, len / 2) / len, t = Math.max(room, Math.min(1 - room, best.t));
+  const [x, y] = pl.from([pa[0] + t * (pb[0] - pa[0]), pa[1] + t * (pb[1] - pa[1])]), node = { id: -1, lon: x, lat: y, tags: {} };
+  const changedWays = [];
+  for (const way of data.ways.values()) {
+    const nodes = way.nodes.flatMap((id, i) => {
+      const next = way.nodes[i + 1];
+      return (id === a.id && next === b.id) || (id === b.id && next === a.id) ? [id, node.id] : [id];
+    });
+    if (nodes.length !== way.nodes.length) changedWays.push({ ...way, nodes });
+  }
+  return { node, isNew: true, changedWays, distance: best.d };
+}
+
+/**
  * Map data for a new path, joined to the ways in `data` ({ nodes: Map, ways: Map }).
  * Returns { nodes, ways, changedWays, joined: { start, end }, crossings }. New elements have negative ids.
  */

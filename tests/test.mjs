@@ -7,6 +7,7 @@ import { runQueue, commentFor, wasStored, GRACE } from '../js/upload.js';
 import { OsmApi } from '../js/api.js';
 import { parseGpx, toGpx, splitAtGaps } from '../js/gpx.js';
 import { tilesOf, tileKey } from '../js/tiles.js';
+import { POINTS, pointPreset, applyFields, answerOf, valuesFor } from '../js/tags.js';
 import { MockOsm } from './osm-mock.mjs';
 
 const home = [35, 32], pl = plane(home), at = (x, y) => pl.from([x, y]);
@@ -126,6 +127,36 @@ test('removing: a free point is deleted, a point in a path only loses its tags',
   const o = world(), [lon, lat] = at(50, 50), [x, y] = at(500, 0); o.node(20, lon, lat, { amenity: 'drinking_water' }); o.nodes.get(2).tags = { natural: 'spring', ele: '5' };
   const store = memory([edit({ kind: 'delete-point', osmId: 20, lon, lat, base: { tags: { amenity: 'drinking_water' }, lon, lat } }), edit({ kind: 'delete-point', osmId: 2, lon: x, lat: y, base: { tags: { natural: 'spring', ele: '5' }, lon: x, lat: y } })]);
   assert.equal((await send(o, store)).sent, 2); assert.equal(o.nodes.has(20), false); assert.deepEqual(o.nodes.get(2).tags, { ele: '5' });
+});
+
+const gate = (x, y, tags = { barrier: 'gate', foot: 'yes', motor_vehicle: 'private' }) => { const [lon, lat] = at(x, y); return edit({ kind: 'add-point', lon, lat, tags }); };
+test('a gate becomes part of the path it stands on', async () => {
+  const o = world(); assert.equal((await send(o, memory([gate(200, 9)]))).sent, 1);
+  const road = o.ways.get(10), node = o.nodes.get(road.nodes[1]);
+  assert.equal(road.nodes.length, 4); assert.deepEqual(node.tags, { barrier: 'gate', foot: 'yes', motor_vehicle: 'private' }); near([node.lon, node.lat], 200, 0, 0.1);
+  assert.equal([...o.changesets.values()][0].tags.comment, 'Add 1 gate, surveyed on foot');
+});
+test('a gate next to a junction does not close the junction', async () => {
+  const o = world(); o.node(5, ...at(500, 300)); o.way(12, [2, 5], { highway: 'path' });
+  await send(o, memory([gate(501, 1)])); assert.deepEqual(o.nodes.get(2).tags, {});
+  const n = [...o.nodes.values()].find(x => x.tags.barrier); assert.ok(distance([n.lon, n.lat], at(500, 0)) >= 4.9);
+});
+test('a gate uses a plain bend of the path that is right there', async () => { const o = world(); await send(o, memory([gate(501, 1)])); assert.equal(o.nodes.get(2).tags.barrier, 'gate'); assert.equal(o.ways.get(10).version, 1); });
+test('a gate that is mapped already waits for a decision', async () => { const o = world(); o.nodes.get(2).tags = { barrier: 'swing_gate' }; assert.equal((await send(o, memory([gate(505, 0)]))).review, 1); });
+test('a gate on a missing path is sent after that path', async () => {
+  const o = world(), g = gate(200, 300), alone = memory([g]); await send(o, alone);
+  assert.deepEqual([alone.m.get(g.id).status, alone.m.get(g.id).needsPath], ['review', true]);
+  assert.equal((await send(o, memory([g, edit({ kind: 'add-path', tags: { highway: 'path' }, coords: [at(200, 5), at(200, 600)] })]))).sent, 2);
+  const w = [...o.ways.values()].find(x => x.id >= 1000); assert.equal(o.nodes.get(w.nodes[1]).tags.barrier, 'gate');
+});
+test('a gate that is gone only loses its own tags', async () => {
+  const o = world(), tags = { barrier: 'gate', locked: 'yes', access: 'private', ele: '5' }, [lon, lat] = at(500, 0); o.nodes.get(2).tags = tags;
+  assert.equal((await send(o, memory([edit({ kind: 'delete-point', osmId: 2, lon, lat, base: { tags, lon, lat } })]))).sent, 1); assert.deepEqual(o.nodes.get(2).tags, { ele: '5' });
+});
+test('answers that set several tags', () => {
+  const f = POINTS.find(p => p.id === 'gate').fields[0], locked = applyFields({ barrier: 'gate' }, valuesFor(f, 'none')), foot = applyFields(locked, valuesFor(f, 'foot'));
+  assert.deepEqual(foot, { barrier: 'gate', foot: 'yes', motor_vehicle: 'private' });
+  assert.deepEqual([answerOf(f, locked), answerOf(f, foot), answerOf(f, {}), pointPreset({ barrier: 'swing_gate' }).id], ['none', 'foot', null, 'gate']);
 });
 
 test('a fresh edit waits before it is sent', async () => { const o = world(), e = { ...water(50, 50), changed: Date.now() }; let r = await send(o, memory([e])); assert.deepEqual([r.sent, r.waiting], [0, 1]); r = await runQueue({ store: memory([e]), now: () => Date.now() + GRACE + 1, api: new OsmApi({ api: 'http://mock', token: 'good', fetch: o.fetch }) }); assert.equal(r.sent, 1); });

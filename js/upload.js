@@ -1,5 +1,6 @@
 // Sends the waiting edits. Works in the page and in the service worker.
-import { planEdit, changeXml } from './changes.js';
+import { planEdit, changeXml, NeedsPath } from './changes.js';
+import { pointPreset } from './tags.js';
 import { ApiError } from './api.js';
 import { distance, round7 } from './geo.js';
 
@@ -10,9 +11,10 @@ export const GRACE = 2 * 60 * 1000;
 const count = (n, one, many = one + 's') => n === 1 ? `1 ${one}` : `${n} ${many}`;
 export function commentFor(edits) {
   const of = (...kinds) => edits.filter(e => kinds.includes(e.kind));
-  const water = of('add-point').filter(e => e.water).length, places = of('add-point').length - water;
+  const water = of('add-point').filter(e => e.water).length, gates = of('add-point').filter(e => pointPreset(e.tags || {})?.onWay).length, places = of('add-point').length - water - gates;
   const parts = [];
   if (water) parts.push(`add ${count(water, 'water point')}`);
+  if (gates) parts.push(`add ${count(gates, 'gate')}`);
   if (places) parts.push(`add ${count(places, 'place')}`);
   if (of('add-path').length) parts.push(`add ${count(of('add-path').length, 'missing path')}`);
   if (of('edit-point', 'edit-way').length) parts.push(`update ${count(of('edit-point', 'edit-way').length, 'feature')}`);
@@ -39,12 +41,13 @@ export function wasStored(xml, trace) {
 }
 
 /**
+ * New paths go first, because gates may stand on them.
  * store: { edits(), edit(id), save(edit) }. Returns { sent, review, waiting, stopped }, where stopped is
  * 'login', 'offline' or 'busy' when the rest has to wait.
  */
 export async function runQueue({ store, api, now = Date.now, ignoreGrace = false, pause = ms => new Promise(r => setTimeout(r, ms)) }) {
   const result = { sent: 0, review: 0, waiting: 0, stopped: null };
-  const all = (await store.edits()).filter(e => e.status === 'waiting' || e.status === 'sending').sort((a, b) => a.created - b.created);
+  const all = (await store.edits()).filter(e => e.status === 'waiting' || e.status === 'sending').sort((a, b) => (b.kind === 'add-path') - (a.kind === 'add-path') || a.created - b.created);
   const due = all.filter(e => e.status === 'sending' || ignoreGrace || now() - e.changed >= GRACE);
   result.waiting = all.length - due.length;
   let open = null;
@@ -92,7 +95,7 @@ export async function runQueue({ store, api, now = Date.now, ignoreGrace = false
       const stop = why => { result.stopped = why; result.waiting += due.length - i; };
       const answered = e instanceof ApiError;
       if (answered ? [400, 404, 409, 410, 412, 413].includes(e.status) : !uploading) {
-        await store.save({ ...edit, status: 'review', attempt: null, problem: e.message });
+        await store.save({ ...edit, status: 'review', attempt: null, problem: e.message, needsPath: e instanceof NeedsPath });
         result.review++;
         continue;
       }

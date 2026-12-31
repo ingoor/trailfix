@@ -3,9 +3,9 @@ import { $, h, toast, sheet, closeSheet, choice, km } from './ui.js';
 import { svg } from './icons.js';
 import { Gps } from './gps.js';
 import * as db from './db.js';
-import { POINTS, PATHS, pointPreset, pathPreset, applyFields, describe } from './tags.js';
-import { boundsOf, distance, inside, lineLength, overlaps, round7, simplify, sliceLine } from './geo.js';
-import { cleanTrack, findMissing, planPath } from './paths.js';
+import { POINTS, PATHS, pointPreset, pathPreset, applyFields, answerOf, valuesFor, isWalkable, isMotorRoad, describe } from './tags.js';
+import { boundsOf, distance, inside, lineLength, overlaps, round7, simplify, sliceLine, SegmentGrid } from './geo.js';
+import { cleanTrack, findMissing, planPath, JOIN } from './paths.js';
 import { saveArea, removeArea, fetchData, sidesOf, MAX_SIDE } from './area.js';
 import { parseGpx, toGpx } from './gpx.js';
 import { signIn, finishSignIn, signOut } from './auth.js';
@@ -148,7 +148,7 @@ function stopPlacing() { S.placing = false; $('cross').hidden = true; }
 const typeButton = (t, onclick, pressed) => h('button', { type: 'button', className: 'type', onclick, ariaPressed: pressed == null ? null : String(pressed) }, h('i', { className: t.water ? 'water' : t.id === 'note' ? 'note' : '', html: svg(t.icon || 'path') }), h('span', {}, t.label, t.hint ? h('small', {}, t.hint) : ''));
 const fieldsFor = (fields, tags, changed) => fields.map(f => f.text
   ? h('div', { className: 'field' }, h('label', {}, h('p', { className: 'label' }, f.label), h('input', { type: 'text', maxLength: 255, dir: 'auto', value: tags[f.key] || '', oninput: e => changed(f.key, e.target.value) })))
-  : choice({ label: f.label, options: f.options, value: tags[f.key] ?? null, onpick: v => changed(f.key, v) }));
+  : choice({ label: f.label, options: f.options, value: answerOf(f, tags), onpick: v => Object.entries(valuesFor(f, v)).forEach(([k, x]) => changed(k, x)) }));
 
 $('b-add').onclick = () => { gps.start(); addSheet(); };
 function addSheet() {
@@ -162,6 +162,7 @@ function addSheet() {
 const add = guard(async edit => {
   const now = Date.now(), full = { id: crypto.randomUUID(), created: now, status: 'waiting', ...edit, changed: now };
   await db.put('edits', full);
+  if (full.kind === 'add-path') for (const e of S.edits) if (e.status === 'review' && e.needsPath) await db.put('edits', { ...e, status: 'waiting', needsPath: false, problem: null, changed: now });
   await reload();
   navigator.storage?.persist?.();
   // The browser sends in the background once there is a connection, even when the app is closed.
@@ -174,18 +175,27 @@ const undoable = (edit, text) => edit && toast(text, { label: 'Undo', run: guard
   await db.remove('edits', edit.id); await reload();
 }) });
 
+/** Is there a path or road that a gate at this spot can be put on? */
+function nearPath(spot) {
+  const area = boundsOf([spot], 60), grid = new SegmentGrid(spot);
+  for (const w of [...S.known.ways.values(), ...ownPaths()]) {
+    if (isWalkable(w.tags) && !isMotorRoad(w.tags) && overlaps(boundsOf(w.geom), area)) for (let i = 1; i < w.geom.length; i++) if (overlaps(boundsOf([w.geom[i - 1], w.geom[i]]), area)) grid.add(w.geom[i - 1], w.geom[i], {});
+  }
+  return !!grid.nearest(spot, JOIN);
+}
+
 /** New point, or a waiting one that is changed (`edit`), or one on the map (`osm`). */
 function pointForm(type, { at: start, edit, osm }) {
   const before = edit?.tags || osm?.tags || type.tags, values = {};
   const save = guard(async () => {
-    const [lon, lat] = crossAt(), tags = applyFields(before, values), text = `${type.label} saved`;
+    const [lon, lat] = crossAt(), tags = applyFields(before, values), text = type.onWay && !osm && !nearPath([lon, lat]) ? `${type.label} saved. There is no path here on your map yet: record it too` : `${type.label} saved`;
     closeSheet();
     if (edit) { if (await stillMine(edit)) await add({ ...edit, tags, lon, lat, status: 'waiting', problem: null }); toast(text); }
-    else if (osm) undoable(await add({ kind: 'edit-point', osmId: osm.id, base: { tags: osm.tags, lon: osm.lon, lat: osm.lat }, tags, ...(distance([lon, lat], [osm.lon, osm.lat]) > 1 ? { lon, lat } : { lon: osm.lon, lat: osm.lat }) }), text);
+    else if (osm) undoable(await add({ kind: 'edit-point', osmId: osm.id, base: { tags: osm.tags, lon: osm.lon, lat: osm.lat }, tags, ...(!type.onWay && distance([lon, lat], [osm.lon, osm.lat]) > 1 ? { lon, lat } : { lon: osm.lon, lat: osm.lat }) }), text);
     else undoable(await add({ kind: 'add-point', tags, water: !!type.water, lon, lat }), text);
   });
   sheet(type.label, [
-    h('p', { className: 'hint' }, 'The ring marks the spot. Answer only what you know.'),
+    h('p', { className: 'hint' }, type.onWay ? osm ? 'Answer only what you know.' : 'Put the ring where it stands on the path. The app connects it to the path.' : 'The ring marks the spot. Answer only what you know.'),
     fieldsFor(type.fields, before, (k, v) => { values[k] = v; }),
     h('div', { className: 'row' }, h('button', { className: 'main', onclick: save }, 'Save')),
   ], { onClose: stopPlacing });
@@ -215,6 +225,8 @@ async function stillMine(edit) {
 function pointSheet(p) {
   const type = pointPreset(p.tags), save = (tags, text) => guard(async () => { closeSheet(); undoable(await add({ kind: 'edit-point', osmId: p.id, base: { tags: p.tags, lon: p.lon, lat: p.lat }, tags, lon: p.lon, lat: p.lat }), text); });
   const facts = Object.entries({ drinking_water: { yes: 'Drinkable', no: 'Not drinkable' }, seasonal: { yes: 'Only part of the year', no: 'All year' }, intermittent: { yes: 'Runs dry at times' } }).map(([k, v]) => v[p.tags[k]]).filter(Boolean);
+  const pass = type?.fields.find(f => f.sets), who = pass && answerOf(pass, p.tags);
+  if (who) facts.push(`Who can pass: ${pass.options.find(o => o[0] === who)[1].toLowerCase()}`);
   if (p.tags.check_date) facts.push('Checked ' + p.tags.check_date);
   if (p.type !== 'node' || !type) return sheet(describe(p.tags), [h('p', {}, facts.join(' · ')), h('p', {}, 'This place is drawn as a building or an area, which cannot be changed here.'), h('button', { className: 'plain wide', onclick: () => noteForm({ at: [p.lon, p.lat] }) }, 'Leave a note')]);
   const dry = type.id === 'spring' ? { tags: { ...p.tags, intermittent: 'yes' }, label: 'Dry now', hint: 'Marks it as a spring that runs dry at times' }
@@ -223,7 +235,7 @@ function pointSheet(p) {
     facts.length ? h('p', {}, facts.join(' · ')) : '',
     p.tags.description && h('p', { className: 'hint', dir: 'auto' }, p.tags.description),
     h('button', { className: 'plain wide', onclick: save({ ...p.tags, check_date: today() }, 'Marked as checked today') }, 'Still here', h('small', {}, 'Tells others that it was checked today')),
-    h('button', { className: 'plain wide', onclick: () => pointForm(type, { at: [p.lon, p.lat], osm: p }) }, 'Move or change', h('small', {}, 'Correct the spot, or add details')),
+    h('button', { className: 'plain wide', onclick: () => pointForm(type, { at: [p.lon, p.lat], osm: p }) }, type.onWay ? 'Change details' : 'Move or change', h('small', {}, type.onWay ? 'For example, who can pass' : 'Correct the spot, or add details')),
     dry && h('button', { className: 'plain wide', onclick: save(dry.tags, 'Change saved') }, dry.label, h('small', {}, dry.hint)),
     h('button', { className: 'plain wide', onclick: guard(async () => { closeSheet(); undoable(await add({ kind: 'delete-point', osmId: p.id, base: { tags: p.tags, lon: p.lon, lat: p.lat }, tags: p.tags, lon: p.lon, lat: p.lat }), 'Will be removed from the map'); }) }, 'Not there any more', h('small', {}, 'Removes it from the map for everyone')),
   ]);
@@ -449,7 +461,7 @@ function about() {
   const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
   sheet('Help and about', [
     h('p', { className: 'label' }, 'On a hike'),
-    h('p', {}, 'Before you go, save the area. On the way, use Add point for water and other places, or tap one on the map to correct it. Use Record path where the map shows nothing.'),
+    h('p', {}, 'Before you go, save the area. On the way, use Add point for water, gates and other places, or tap one on the map to correct it. Use Record path where the map shows nothing.'),
     h('p', { className: 'label' }, 'What to send'),
     h('p', {}, 'Only what you saw yourself. Do not copy from other maps or signboards with maps: their owners do not allow it. Do not add paths that you made yourself across open ground.'),
     h('p', { className: 'label' }, 'Your data'),

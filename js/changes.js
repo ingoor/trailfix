@@ -1,10 +1,12 @@
 // Turns one edit made in the field into an OpenStreetMap change, checked against the map as it is now.
 import { distance, round7, boundsOf } from './geo.js';
-import { pointPreset, POINTS } from './tags.js';
-import { planPath, mappedShare } from './paths.js';
+import { pointPreset, keysOf, POINTS } from './tags.js';
+import { planPath, planOnWay, mappedShare } from './paths.js';
 
 /** The map changed in a way that needs a decision by the user. */
 export class NeedsReview extends Error {}
+/** A gate on a path that is not on the map yet. It is tried again when a new path is saved. */
+export class NeedsPath extends NeedsReview {}
 
 const WATER = POINTS.filter(p => p.water).map(p => p.id);
 const same = (a, b) => (a ?? '') === (b ?? '');
@@ -27,15 +29,22 @@ const empty = () => ({ create: { nodes: [], ways: [] }, modify: { nodes: [], way
 export async function planEdit(edit, api) {
   const change = empty();
   if (edit.kind === 'add-point') {
+    const onWay = pointPreset(edit.tags)?.onWay;
+    // The server only returns ways with a node inside the box, so for a point on a way it reaches further.
+    const near = onWay || !edit.force ? await api.map(boundsOf([[edit.lon, edit.lat]], onWay ? 400 : 25)) : null;
     if (!edit.force) {
-      const near = await api.map(boundsOf([[edit.lon, edit.lat]], 25)), mine = pointPreset(edit.tags)?.id;
+      const mine = pointPreset(edit.tags)?.id;
       for (const node of near.nodes.values()) {
         const other = pointPreset(node.tags || {})?.id;
-        const alike = other && (other === mine || (WATER.includes(other) && WATER.includes(mine)));
+        const alike = onWay ? node.tags?.barrier : other && (other === mine || (WATER.includes(other) && WATER.includes(mine)));
         if (alike && distance([node.lon, node.lat], [edit.lon, edit.lat]) <= 20) throw new NeedsReview('The map already has a point like this within 20 metres.');
       }
     }
-    change.create.nodes.push({ id: -1, lon: edit.lon, lat: edit.lat, tags: edit.tags });
+    const spot = onWay ? planOnWay(edit, near) : null;
+    if (onWay && !spot && !edit.force) throw new NeedsPath('No path or road is mapped within 25 metres. Add the path as well, and this is sent after it.');
+    if (spot && !spot.isNew) change.modify.nodes.push({ ...spot.node, tags: edit.tags });
+    else if (spot) { change.create.nodes.push({ ...spot.node, tags: edit.tags }); change.modify.ways = spot.changedWays; }
+    else change.create.nodes.push({ id: -1, lon: edit.lon, lat: edit.lat, tags: edit.tags });
     return change;
   }
   if (edit.kind === 'edit-point' || edit.kind === 'delete-point') {
@@ -45,7 +54,7 @@ export async function planEdit(edit, api) {
       if (!edit.force && (!equalTags(node.tags, edit.base.tags) || distance([node.lon, node.lat], [edit.base.lon, edit.base.lat]) > 5)) throw new NeedsReview('Someone else changed this point after your map was downloaded.');
       if (await api.isInWay(edit.osmId)) {
         // The node also shapes a path: keep it there and take only the place away.
-        const preset = pointPreset(node.tags), keys = new Set(['name', 'check_date', ...Object.keys(preset?.tags || {}), ...(preset?.fields || []).map(f => f.key)]);
+        const preset = pointPreset(node.tags), keys = new Set(['name', 'check_date', ...Object.keys(preset?.tags || {}), ...(preset?.fields || []).flatMap(keysOf)]);
         change.modify.nodes.push({ ...node, tags: Object.fromEntries(Object.entries(node.tags).filter(([k]) => !keys.has(k))) });
       } else change.remove.nodes.push(node);
       return change;

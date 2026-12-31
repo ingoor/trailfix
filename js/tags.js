@@ -3,12 +3,19 @@ const DRINK = { key: 'drinking_water', label: 'Can you drink it?', options: [['y
 const SEASON = { key: 'seasonal', label: 'Water all year?', options: [['no', 'All year'], ['yes', 'Only part of the year'], ['', 'Not sure']] };
 const NAME = { key: 'name', label: 'Name on the sign (leave empty if there is none)', text: true };
 
+// Some answers set several tags. locked=yes is left out for "on foot": some route planners would close the gate for hikers too.
+const PASS = { key: 'pass', label: 'Who can pass?', options: [['foot', 'Only on foot'], ['all', 'Anyone, it opens'], ['none', 'Nobody, it is locked'], ['', 'Not sure']],
+  sets: { none: { locked: 'yes', access: 'private' }, foot: { foot: 'yes', motor_vehicle: 'private' }, all: { locked: 'no', foot: 'yes' } } };
+
+/** onWay: the point is part of the path that it stands on. also: other tag values that are shown as the same thing. */
 export const POINTS = [
   { id: 'drinking', label: 'Drinking water', icon: 'tap', water: true, tags: { amenity: 'drinking_water' },
     fields: [SEASON, { key: 'bottle', label: 'Can you fill a bottle?', options: [['yes', 'Yes'], ['no', 'No'], ['', 'Not sure']] }] },
   { id: 'spring', label: 'Spring', icon: 'drop', water: true, tags: { natural: 'spring' }, fields: [DRINK, SEASON, NAME] },
   { id: 'tap', label: 'Water tap', icon: 'tap', water: true, tags: { man_made: 'water_tap' }, fields: [DRINK, SEASON] },
   { id: 'well', label: 'Well', icon: 'well', water: true, tags: { man_made: 'water_well' }, fields: [DRINK, NAME] },
+  { id: 'gate', label: 'Gate', icon: 'gate', onWay: true, tags: { barrier: 'gate' }, also: { barrier: ['swing_gate', 'sliding_gate', 'kissing_gate', 'wicket_gate'] }, fields: [PASS] },
+  { id: 'bar', label: 'Bar across the road', icon: 'bar', onWay: true, tags: { barrier: 'lift_gate' }, fields: [PASS] },
   { id: 'shelter', label: 'Shelter', icon: 'roof', tags: { amenity: 'shelter' },
     fields: [{ key: 'shelter_type', label: 'What kind?', options: [['picnic_shelter', 'Roof with table'], ['basic_hut', 'Hut'], ['lean_to', 'Open on one side'], ['weather_shelter', 'Rain shelter'], ['', 'Other']] }, NAME] },
   { id: 'camp', label: 'Camp site', icon: 'tent', tags: { tourism: 'camp_site' },
@@ -30,7 +37,13 @@ export const PATHS = [
   { id: 'steps', label: 'Steps', hint: 'A stairway', tags: { highway: 'steps' }, fields: [SURFACE] },
 ];
 
-const matches = (tags, preset) => Object.entries(preset.tags).every(([k, v]) => tags[k] === v);
+const matches = (tags, preset) => Object.entries(preset.tags).every(([k, v]) => tags[k] === v || !!preset.also?.[k]?.includes(tags[k]));
+/** The tags that a field can write. */
+export const keysOf = field => field.sets ? [...new Set(Object.values(field.sets).flatMap(Object.keys))] : [field.key];
+/** The answer that the tags already give, or null. */
+export const answerOf = (field, tags) => field.sets ? Object.keys(field.sets).find(o => Object.entries(field.sets[o]).every(([k, v]) => tags[k] === v)) ?? null : tags[field.key] ?? null;
+/** The tag values for an answer; an empty value takes the tag away. */
+export const valuesFor = (field, answer) => field.sets ? { ...Object.fromEntries(keysOf(field).map(k => [k, ''])), ...field.sets[answer] } : { [field.key]: answer };
 export const pointPreset = tags => POINTS.find(p => matches(tags, p)) || null;
 export const pathPreset = tags => PATHS.find(p => matches(tags, p)) || null;
 

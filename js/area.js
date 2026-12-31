@@ -10,7 +10,7 @@ export const sidesOf = ([w, s, e, n]) => [distance([w, (s + n) / 2], [e, (s + n)
 
 function query(b) {
   const box = `(${b[1].toFixed(5)},${b[0].toFixed(5)},${b[3].toFixed(5)},${b[2].toFixed(5)})`;
-  const places = POINTS.map(p => 'nwr' + Object.entries(p.tags).map(([k, v]) => `["${k}"="${v}"]`).join('') + box + ';').join('');
+  const places = POINTS.map(p => 'nwr' + Object.entries(p.tags).map(([k, v]) => p.also?.[k] ? `["${k}"~"^(${[v, ...p.also[k]].join('|')})$"]` : `["${k}"="${v}"]`).join('') + box + ';').join('');
   return `[out:json][timeout:60];(${places});out meta center;way["highway"]${box};out meta geom;`;
 }
 
