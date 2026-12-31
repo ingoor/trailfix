@@ -7,6 +7,7 @@ import { POINTS, PATHS, pointPreset, pathPreset, applyFields, answerOf, valuesFo
 import { boundsOf, distance, inside, lineLength, overlaps, round7, simplify, sliceLine, SegmentGrid } from './geo.js';
 import { cleanTrack, findMissing, planPath, JOIN } from './paths.js';
 import { ACTIONS, onWay, sectionLine, withoutSection } from './cut.js';
+import { boxToLoad, isUnknown, isTooWide, toDrop, KEEP } from './around.js';
 import { saveArea, removeArea, fetchData, sidesOf, MAX_SIDE } from './area.js';
 import { parseGpx, toGpx } from './gpx.js';
 import { signIn, finishSignIn, signOut } from './auth.js';
@@ -28,6 +29,9 @@ async function reload() {
 /** Areas are big, so they are only read again after one was saved or deleted. */
 async function reloadAreas() {
   S.areas = await db.all('areas');
+  await mergeAreas();
+}
+async function mergeAreas() {
   const points = new Map(), ways = new Map();
   for (const a of S.areas.sort((x, y) => x.saved - y.saved)) {
     // Newer data replaces everything older inside its box, so that deleted things disappear too.
@@ -40,6 +44,31 @@ async function reloadAreas() {
   S.cutShown = null;
   await reload();
 }
+const viewBox = () => { const b = view.map.getBounds(); return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]; };
+/** Loads the paths and places of the visible map, so that nobody adds what is already there. */
+async function loadAround() {
+  if (!view || S.loading || !navigator.onLine || document.hidden || Date.now() < (S.loadAfter || 0)) return;
+  const bbox = boxToLoad(viewBox(), S.areas, Date.now());
+  if (!bbox) return;
+  S.loading = true; showStatus();
+  try {
+    const area = { id: crypto.randomUUID(), hidden: true, auto: true, bbox, saved: Date.now(), ...await fetchData(bbox) }, old = new Set(toDrop(S.areas, bbox).map(a => a.id));
+    S.areas = [...S.areas.filter(a => !old.has(a.id)), area];
+    S.loadFails = 0; S.loadAfter = 0;
+    await mergeAreas();
+    // Without room on the device it still works until the app is closed.
+    await Promise.all([db.put('areas', area), ...[...old].map(id => db.remove('areas', id))]).catch(console.error);
+  } catch (e) {
+    console.warn(e);
+    S.loadFails = (S.loadFails || 0) + 1;
+    S.loadAfter = Date.now() + Math.min(600, 30 * 2 ** S.loadFails) * 1000;
+  }
+  S.loading = false; showStatus();
+  if (!S.loadFails) loadSoon();
+}
+let loadTimer;
+/** Not restarted by every movement: while the map follows a walk it hardly ever rests. */
+const loadSoon = () => { loadTimer ||= setTimeout(() => { loadTimer = 0; loadAround(); showStatus(); }, 700); };
 const at = e => e.coords ? e.coords[0] : [e.lon, e.lat];
 /** A sent change stays visible until the saved area is newer than it. */
 const visible = e => e.status !== 'done' || !S.areas.some(a => a.saved > e.sentAt + 600000 && inside(at(e), a.bbox));
@@ -78,7 +107,7 @@ function drawTrack() {
 
 function showStatus() {
   const waiting = S.edits.filter(e => e.status === 'waiting' || e.status === 'sending').length, review = S.edits.filter(e => e.status === 'review').length, el = $('status');
-  let text = '', tone = '';
+  let text = '', tone = '', zoom = false;
   if (S.sending) text = 'Sending changes…';
   else if (review) { text = `${plural(review, 'change')} need${review === 1 ? 's' : ''} your decision`; tone = 'bad'; }
   else if (waiting && !S.account) { text = navigator.onLine ? `Sign in to send ${plural(waiting, 'change')}` : `${plural(waiting, 'change')} saved on this device`; tone = 'warn'; }
@@ -87,11 +116,21 @@ function showStatus() {
   else if (waiting) text = `${plural(waiting, 'change')} will be sent soon`;
   else if (gps.error === 'denied') { text = 'Position is blocked. Allow it in the browser settings'; tone = 'warn'; }
   else if (!navigator.onLine) text = 'Offline';
-  else if (!S.areas.length) text = 'Going hiking? Save the area first';
-  el.textContent = text; el.dataset.tone = tone; el.hidden = !text;
+  else if (view && isUnknown(viewBox(), S.areas)) {
+    if (isTooWide(viewBox())) { text = 'Zoom in to see water points and paths'; zoom = true; }
+    else if (S.loadFails && !S.loading) { text = 'Water points and paths could not be loaded'; tone = 'warn'; }
+    else text = 'Loading water points and paths…';
+  }
+  else if (!S.areas.some(a => !a.hidden)) text = 'Going hiking? Save the area first';
+  el.textContent = text; el.dataset.tone = tone; el.hidden = !text; S.zoomHint = zoom;
   const n = waiting + review; $('badge').textContent = n; $('badge').hidden = !n;
 }
-$('status').onclick = () => { if (!open().length && !S.areas.length) areaSheet(); else outbox(); };
+$('status').onclick = () => {
+  if (S.zoomHint) view.map.easeTo({ zoom: 15 });
+  else if (S.loadFails && !open().length) { S.loadAfter = 0; loadAround(); }
+  else if (!open().length && !S.areas.some(a => !a.hidden)) areaSheet();
+  else outbox();
+};
 
 // ---------- position and recording ----------
 function onFix() {
@@ -556,11 +595,11 @@ function about() {
   const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
   sheet('Help and about', [
     h('p', { className: 'label' }, 'On a hike'),
-    h('p', {}, 'Before you go, save the area. On the way, use Add point for water, gates and other places, or tap one on the map to correct it. Use Record path where the map shows nothing. Tap a path to say that it, or a section of it, is gone, closed or overgrown.'),
+    h('p', {}, 'With a connection, the app loads the water points, gates and paths of the visible map by itself. Before a hike, save the area, so that it also works without one. On the way, use Add point for water, gates and other places, or tap one on the map to correct it. Use Record path where the map shows nothing. Tap a path to say that it, or a section of it, is gone, closed or overgrown.'),
     h('p', { className: 'label' }, 'What to send'),
     h('p', {}, 'Only what you saw yourself. The satellite picture in this app may be used to find the exact spot, but it can be some years old and shifted by a few metres. Do not copy from other maps or signboards with maps: their owners do not allow it. Do not add paths that you made yourself across open ground.'),
     h('p', { className: 'label' }, 'Your data'),
-    h('p', {}, 'Tracks stay on this device. OpenStreetMap receives only the changes you save, under your OpenStreetMap name, and they are public. Clearing the browser data deletes everything that was not sent.'),
+    h('p', {}, 'Tracks stay on this device. OpenStreetMap receives only the changes you save, under your OpenStreetMap name, and they are public. The free map servers see which part of the map you open. Clearing the browser data deletes everything that was not sent.'),
     h('p', { className: 'label' }, 'Credits'),
     h('p', { className: 'hint' }, 'Map data ', link('https://www.openstreetmap.org/copyright', '© OpenStreetMap contributors'), ' (ODbL). Background map ', link('https://openfreemap.org', 'OpenFreeMap'), ' © ', link('https://openmaptiles.org', 'OpenMapTiles'), ', style based on OSM Liberty (CC BY 4.0). Satellite pictures Esri World Imagery. Map display MapLibre GL JS (BSD). Not run or endorsed by the OpenStreetMap Foundation.'),
     h('p', { className: 'hint' }, `Trailfix ${VERSION}`),
@@ -591,9 +630,11 @@ async function start() {
   view = await createMap('map', seen);
   const map = view.map;
   // Map data that was only loaded to compare a track gets old and is loaded again when it is needed.
-  for (const a of await db.all('areas')) if (a.hidden && Date.now() - a.saved > 14 * 864e5) await db.remove('areas', a.id);
+  for (const a of await db.all('areas')) if (a.hidden && Date.now() - a.saved > KEEP) await db.remove('areas', a.id);
   showSatellite(await db.setting('satellite', false));
   await reloadAreas();
+  map.on('moveend', loadSoon);
+  loadSoon();
   map.on('moveend', () => db.setSetting('view', { center: map.getCenter().toArray(), zoom: map.getZoom() }).catch(() => {}));
   map.on('dragstart', () => { S.follow = false; $('locate').classList.remove('on'); });
   map.on('click', e => {
@@ -608,10 +649,10 @@ async function start() {
   if (signedIn) { toast(`Signed in as ${signedIn.name}`); }
   if (await gps.resume()) { S.follow = true; recBar(); toast('The recording goes on.'); }
   else if ((await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null))?.state === 'granted') gps.start();
-  addEventListener('online', () => { showStatus(); send(); if (S.satellite) view.retrySatellite(); });
+  addEventListener('online', () => { S.loadAfter = 0; loadSoon(); showStatus(); send(); if (S.satellite) view.retrySatellite(); });
   addEventListener('offline', showStatus);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { gps.keepAwake(); reload().then(() => send()); } });
-  setInterval(send, 30000);
+  setInterval(() => { send(); loadSoon(); }, 30000);
   send();
 }
 guard(start)();

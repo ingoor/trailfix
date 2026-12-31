@@ -193,3 +193,14 @@ test('a release raises the version everywhere, and the offline list is complete'
   assert.ok(sw.includes(`'trailfix-app-${VERSION}'`)); assert.ok(read('sw-sync.js').includes(`./sw.js?v=${VERSION}'`));
   for (const f of readdirSync(new URL('../js', import.meta.url))) assert.ok(sw.includes(`'${f.replace('.js', '')}'`), f);
 });
+test('loading the visible map: only what is missing, in fixed squares', async () => {
+  const { boxToLoad, isUnknown, isTooWide, toDrop } = await import('../js/around.js'), now = 1e12, view = [35.255, 32.990, 35.265, 32.999], box = boxToLoad(view, [], now);
+  assert.deepEqual(box, [35.24, 32.96, 35.28, 33]);
+  const area = { id: 'a', auto: true, hidden: true, bbox: box, saved: now - 60e3 }; assert.equal(boxToLoad(view, [area], now), null); assert.equal(isUnknown(view, [area]), false);
+  assert.deepEqual(boxToLoad(view, [{ ...area, saved: now - 3600e3 }], now), box); assert.equal(isUnknown(view, [{ ...area, saved: 0 }]), false);
+  assert.equal(boxToLoad(view, [{ ...area, hidden: false, auto: false, saved: now - 3600e3 }], now), null, 'a saved area holds for a day');
+  assert.deepEqual(boxToLoad([35.27, 32.99, 35.29, 32.999], [area], now), [35.28, 32.96, 35.32, 33]);
+  assert.equal(boxToLoad(view, [{ ...area, bbox: [35.25, 32.98, 35.27, 32.9995] }], now), null, 'a frame that ends inside a square is enough');
+  assert.equal(isTooWide([35, 32, 35.2, 32.1]), true); assert.equal(boxToLoad([35, 32, 35.2, 32.1], [], now), null); assert.equal(isUnknown([35, 32, 35.2, 32.1], []), true);
+  const many = Array.from({ length: 45 }, (_, i) => ({ id: i, auto: true, bbox: [i, 0, i + 1, 1], saved: i })); assert.deepEqual(toDrop([...many, { id: 'mine', bbox: [44, 0, 45, 1], saved: 0 }], [44, 0, 45, 1]).map(a => a.id), [44, 4, 3, 2, 1, 0]);
+});

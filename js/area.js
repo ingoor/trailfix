@@ -84,6 +84,6 @@ export async function saveArea({ id = crypto.randomUUID(), name, bbox }, progres
 
 export async function removeArea(area) {
   await remove('areas', area.id);
-  const keep = new Set((await all('areas')).flatMap(a => tilesOf(a.bbox))), cache = await caches.open(SAVED);
+  const keep = new Set((await all('areas')).filter(a => !a.hidden).flatMap(a => tilesOf(a.bbox))), cache = await caches.open(SAVED);
   await Promise.all(tilesOf(area.bbox).filter(t => !keep.has(t) && Number(t.split('/')[0]) > 6).map(t => cache.delete(`${MAP_HOST}/planet/${t}.pbf`)));
 }
