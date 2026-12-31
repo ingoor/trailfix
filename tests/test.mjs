@@ -1,9 +1,10 @@
 import test from 'node:test';
+import { readFileSync, readdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { plane, distance, simplify, sliceLine, lineLength, resample } from '../js/geo.js';
 import { cleanTrack, findMissing, planPath } from '../js/paths.js';
 import { mergeTags, changeXml, NeedsReview } from '../js/changes.js';
-import { runQueue, commentFor, wasStored, GRACE } from '../js/upload.js';
+import { runQueue, commentFor, wasStored, GRACE, VERSION } from '../js/upload.js';
 import { OsmApi } from '../js/api.js';
 import { parseGpx, toGpx, splitAtGaps } from '../js/gpx.js';
 import { tilesOf, tileKey } from '../js/tiles.js';
@@ -187,3 +188,8 @@ test('GPX: read, gaps, write', () => {
 });
 test('tiles', () => { assert.equal(tileKey('https://tiles.openfreemap.org/planet/20261227_080001_pt/14/1/2.pbf'), 'https://tiles.openfreemap.org/planet/14/1/2.pbf'); const n = tilesOf([35, 32, 35.32, 32.27]).length; assert.ok(n > 200 && n < 500, String(n)); });
 test('new nodes are sent before the ways that use them', () => { const x = changeXml({ create: { nodes: [{ id: -1, lon: 1, lat: 2, tags: {} }], ways: [{ id: -2, nodes: [-1], tags: {} }] }, modify: { nodes: [], ways: [] }, remove: { nodes: [] } }, 5); assert.ok(x.indexOf('<node') < x.indexOf('<way')); assert.ok(wasStored('<node id="7" lat="2.0000000" lon="1.0000000"/>', { lat: 2, lon: 1 })); });
+test('a release raises the version everywhere, and the offline list is complete', () => {
+  const read = f => readFileSync(new URL('../' + f, import.meta.url), 'utf8'), sw = read('sw.js');
+  assert.ok(sw.includes(`'trailfix-app-${VERSION}'`)); assert.ok(read('sw-sync.js').includes(`./sw.js?v=${VERSION}'`));
+  for (const f of readdirSync(new URL('../js', import.meta.url))) assert.ok(sw.includes(`'${f.replace('.js', '')}'`), f);
+});

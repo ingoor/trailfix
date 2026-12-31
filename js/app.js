@@ -492,7 +492,15 @@ const serverName = (() => { const q = new URLSearchParams(location.search).get('
 async function start() {
   const local = ['localhost', '127.0.0.1'].includes(location.hostname);
   if (navigator.serviceWorker && (!local || localStorage.getItem('sw'))) {
-    navigator.serviceWorker.register('sw-sync.js', { type: 'module' }).catch(() => navigator.serviceWorker.register('sw.js')).catch(console.error);
+    const opened = Date.now(), updating = !!navigator.serviceWorker.controller, signingIn = location.search.includes('state='), fresh = { updateViaCache: 'none' };
+    navigator.serviceWorker.register('sw-sync.js', { type: 'module', ...fresh }).catch(() => navigator.serviceWorker.register('sw.js', fresh))
+      .then(reg => document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && navigator.onLine && reg.update().catch(() => {}))).catch(console.error);
+    // A new version has arrived: show it at once when nothing has been started yet, otherwise offer it.
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!updating) return;
+      if (Date.now() - opened < 20000 && !signingIn && $('sheet').hidden && !gps.recording && !S.sending) location.reload();
+      else toast('A new version of Trailfix is ready.', { label: 'Load it', run: () => location.reload() });
+    });
     navigator.serviceWorker.addEventListener('message', reload);
   }
   let signedIn = null;
