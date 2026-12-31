@@ -1,6 +1,7 @@
 import { createMap, line, dot } from './map.js';
 import { $, h, toast, sheet, closeSheet, choice, km } from './ui.js';
 import { svg } from './icons.js';
+import { startTips, tipsOn, toggleTips } from './tips.js';
 import { Gps } from './gps.js';
 import * as db from './db.js';
 import { POINTS, PATHS, pointPreset, pathPreset, applyFields, answerOf, valuesFor, isWalkable, isMotorRoad, describe } from './tags.js';
@@ -150,7 +151,7 @@ function recBar() {
   if (!r) return;
   const min = Math.floor((Date.now() - r.started) / 60000), signal = r.failed ? 'Storage is full' : !gps.fix || gps.error ? 'Searching for GPS…' : gps.fix.accuracy > 35 ? 'Weak GPS' : '';
   const text = `${km(r.length)} · ${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}${signal ? ' · ' + signal : ''}`;
-  el.replaceChildren(h('span', {}, text), h('button', { onclick: () => { $('dark').hidden = false; recBar(); } }, 'Dark screen'));
+  el.replaceChildren(h('span', {}, text), h('button', { 'data-help': 'rec-dark', onclick: () => { $('dark').hidden = false; recBar(); } }, 'Dark screen'));
   $('dark').textContent = `Recording\n${text}\n\nTap twice to go back`;
 }
 let darkTap = 0;
@@ -190,7 +191,7 @@ $('b-rec').onclick = guard(async () => {
     h('p', {}, 'Record just the missing path, or your whole hike. Afterwards the app compares it with the map and shows you the parts that are missing.'),
     h('p', { className: 'hint' }, 'Keep this page open while you walk: a web app gets no GPS once the screen is off. The app keeps the screen on, and “Dark screen” saves battery.'),
     h('p', { className: 'hint' }, 'For long hikes, record on your watch instead and open the GPX file here later (Menu).'),
-    h('div', { className: 'row' }, h('button', { className: 'main', onclick: guard(async () => { closeSheet(); await gps.record(); S.follow = S.zoomIn = true; $('locate').classList.add('on'); recBar(); if (gps.fix) gps.take({ coords: { longitude: gps.fix.lon, latitude: gps.fix.lat, accuracy: gps.fix.accuracy }, timestamp: Date.now() }); }) }, 'Start recording')),
+    h('div', { className: 'row' }, h('button', { 'data-help': 'rec-start', className: 'main', onclick: guard(async () => { closeSheet(); await gps.record(); S.follow = S.zoomIn = true; $('locate').classList.add('on'); recBar(); if (gps.fix) gps.take({ coords: { longitude: gps.fix.lon, latitude: gps.fix.lat, accuracy: gps.fix.accuracy }, timestamp: Date.now() }); }) }, 'Start recording')),
   ]);
 });
 
@@ -221,7 +222,7 @@ $('b-add').onclick = () => { gps.start(); addSheet(); };
 function addSheet() {
   sheet('What is here?', [
     h('p', { className: 'hint' }, 'Move the map until the ring is on the right spot, then choose:'),
-    h('div', { className: 'types' }, POINTS.map(t => typeButton(t, () => pointForm(t, { at: crossAt() }))), typeButton({ id: 'note', icon: 'note', label: 'Something else', hint: 'Leave a note' }, () => noteForm({ at: crossAt() }))),
+    h('div', { 'data-help': 'add-types', className: 'types' }, POINTS.map(t => typeButton(t, () => pointForm(t, { at: crossAt() }))), h('div', { 'data-help': 'add-note', style: 'display:grid' }, typeButton({ id: 'note', icon: 'note', label: 'Something else', hint: 'Leave a note' }, () => noteForm({ at: crossAt() })))),
   ], { onClose: stopPlacing });
   startPlacing();
 }
@@ -264,7 +265,7 @@ function pointForm(type, { at: start, edit, osm }) {
   sheet(type.label, [
     h('p', { className: 'hint' }, type.onWay ? osm ? 'Answer only what you know.' : 'Put the ring where it stands on the path. The app connects it to the path.' : 'The ring marks the spot. Answer only what you know.'),
     fieldsFor(type.fields, before, (k, v) => { values[k] = v; }),
-    h('div', { className: 'row' }, h('button', { className: 'main', onclick: save }, 'Save')),
+    h('div', { className: 'row' }, h('button', { 'data-help': 'point-save', className: 'main', onclick: save }, 'Save')),
   ], { onClose: stopPlacing });
   startPlacing(start);
 }
@@ -305,10 +306,10 @@ function pointSheet(p) {
   sheet(describe(p.tags), [
     facts.length ? h('p', {}, facts.join(' · ')) : '',
     p.tags.description && h('p', { className: 'hint', dir: 'auto' }, p.tags.description),
-    h('button', { className: 'plain wide', onclick: save({ ...p.tags, check_date: today() }, 'Marked as checked today') }, 'Still here', h('small', {}, 'Tells others that it was checked today')),
+    h('button', { 'data-help': 'point-here', className: 'plain wide', onclick: save({ ...p.tags, check_date: today() }, 'Marked as checked today') }, 'Still here', h('small', {}, 'Tells others that it was checked today')),
     h('button', { className: 'plain wide', onclick: () => pointForm(type, { at: [p.lon, p.lat], osm: p }) }, type.onWay ? 'Change details' : 'Move or change', h('small', {}, type.onWay ? 'For example, who can pass' : 'Correct the spot, or add details')),
     dry && h('button', { className: 'plain wide', onclick: save(dry.tags, 'Change saved') }, dry.label, h('small', {}, dry.hint)),
-    h('button', { className: 'plain wide', onclick: guard(async () => { closeSheet(); undoable(await add({ kind: 'delete-point', osmId: p.id, base: { tags: p.tags, lon: p.lon, lat: p.lat }, tags: p.tags, lon: p.lon, lat: p.lat }), 'Will be removed from the map'); }) }, 'Not there any more', h('small', {}, 'Removes it from the map for everyone')),
+    h('button', { 'data-help': 'point-gone', className: 'plain wide', onclick: guard(async () => { closeSheet(); undoable(await add({ kind: 'delete-point', osmId: p.id, base: { tags: p.tags, lon: p.lon, lat: p.lat }, tags: p.tags, lon: p.lon, lat: p.lat }), 'Will be removed from the map'); }) }, 'Not there any more', h('small', {}, 'Removes it from the map for everyone')),
   ]);
 }
 
@@ -316,14 +317,14 @@ function waySheet(w, tapped) {
   const known = pathPreset(w.tags), values = {};
   view.set('section', [line(w.geom)]);
   sheet(describe(w.tags), [
-    h('button', { className: 'plain wide', onclick: () => cutStart(w, tapped) }, 'Gone, closed or overgrown', h('small', {}, 'The whole path, or just a section of it')),
-    known ? [fieldsFor(known.fields, w.tags, (k, v) => { values[k] = v; }),
+    h('button', { 'data-help': 'way-cut', className: 'plain wide', onclick: () => cutStart(w, tapped) }, 'Gone, closed or overgrown', h('small', {}, 'The whole path, or just a section of it')),
+    known ? [h('div', { 'data-help': 'way-fields' }, fieldsFor(known.fields, w.tags, (k, v) => { values[k] = v; })),
       h('div', { className: 'row' }, h('button', { className: 'main', onclick: guard(async () => {
         const tags = applyFields(w.tags, values);
         closeSheet();
         if (Object.keys({ ...tags, ...w.tags }).some(k => tags[k] !== w.tags[k])) undoable(await add({ kind: 'edit-way', osmId: w.id, base: { tags: w.tags }, tags, lon: tapped[0], lat: tapped[1] }), 'Change saved');
       }) }, 'Save details'))] : h('p', {}, 'Details of roads are not changed here.'),
-    h('button', { className: 'plain wide', onclick: () => noteForm({ at: tapped, text: '' }) }, 'Something else is wrong', h('small', {}, 'Leave a note for other mappers')),
+    h('button', { 'data-help': 'way-note', className: 'plain wide', onclick: () => noteForm({ at: tapped, text: '' }) }, 'Something else is wrong', h('small', {}, 'Leave a note for other mappers')),
   ], { onClose: () => view.set('section', []) });
 }
 
@@ -335,7 +336,7 @@ const waitingCuts = w => S.edits.filter(e => e.kind === 'cut-way' && e.osmId ===
 function cutStart(w, tapped) {
   const data = nearbyData(w.geom), ring = w.nodes.length > 3 && w.nodes[0] === w.nodes.at(-1);
   const mark = (from, at) => {
-    const info = h('p', {}), next = h('button', { className: 'main' }, from ? 'It ends here' : 'It starts here');
+    const info = h('p', {}), next = h('button', { 'data-help': 'cut-next', className: 'main' }, from ? 'It ends here' : 'It starts here');
     let spot = null, coords = null;
     const update = () => {
       const hit = onWay(w, crossAt(), data);
@@ -352,7 +353,7 @@ function cutStart(w, tapped) {
     sheet(from ? 'Where does it end?' : 'Where does it start?', [
       info,
       near && h('button', { className: 'plain wide', onclick: () => centreCross(here, 17) }, 'Go to where I am'),
-      !from && !waitingCuts(w).length && h('button', { className: 'plain wide', onclick: () => cutForm(w, { from: w.geom[0], to: w.geom.at(-1), whole: true, coords: w.geom }) }, `The whole path, ${km(lineLength(w.geom))}`, h('small', {}, 'Only the marked line. A long path often has several pieces on the map')),
+      !from && !waitingCuts(w).length && h('button', { 'data-help': 'cut-whole', className: 'plain wide', onclick: () => cutForm(w, { from: w.geom[0], to: w.geom.at(-1), whole: true, coords: w.geom }) }, `The whole path, ${km(lineLength(w.geom))}`, h('small', {}, 'Only the marked line. A long path often has several pieces on the map')),
       h('div', { className: 'row' }, from && h('button', { className: 'plain', onclick: () => mark(null, from) }, 'Back'), next),
     ], { onClose: () => { view.map.off('move', update); stopPlacing(); view.set('section', []); view.set('joins', []); } });
     startPlacing(at);
@@ -366,7 +367,7 @@ function cutForm(w, part) {
   const apart = (line, p) => { const data = { nodes: new Map(line.map((q, i) => [i, { id: i, lon: q[0], lat: q[1] }])) }; return onWay({ nodes: line.map((_, i) => i) }, p, data).d; };
   if (waitingCuts(w).some(e => apart(part.coords, middle(e.coords)) < 1 || apart(e.coords, middle(part.coords)) < 1)) { closeSheet(); return toast('You already changed a part of this section. Look under Changes.'); }
   let action = null;
-  const warning = h('p', { className: 'problem', dir: 'auto', hidden: true }), save = h('button', { className: 'main', disabled: true }, 'Save'), types = h('div');
+  const warning = h('p', { className: 'problem', dir: 'auto', hidden: true }), save = h('button', { className: 'main', disabled: true }, 'Save'), types = h('div', { 'data-help': 'cut-types' });
   const pick = a => {
     action = a; save.disabled = !a;
     save.textContent = a === 'gone' ? 'Remove from the map' : 'Save';
@@ -453,7 +454,7 @@ function nearbyData(coords) {
 
 function pathForm(section, { title, next, edit }) {
   const total = lineLength(section.coords), state = { type: edit ? pathPreset(edit.tags) : null, from: 0, to: total, joinStart: edit?.joinStart ?? true, joinEnd: edit?.joinEnd ?? true }, values = {};
-  const nearby = nearbyData(section.coords), info = h('p', {}), joins = h('div'), detail = h('div'), save = h('button', { className: 'main', disabled: !state.type }, edit ? 'Save' : 'Add to the map');
+  const nearby = nearbyData(section.coords), info = h('p', {}), joins = h('div', { 'data-help': 'path-joins' }), detail = h('div'), save = h('button', { className: 'main', disabled: !state.type }, edit ? 'Save' : 'Add to the map');
   const coords = () => state.from || state.to < total ? sliceLine(section.coords, state.from, state.to) : section.coords;
   const update = () => {
     const c = coords(), ends = [c[0], c[c.length - 1]];
@@ -468,7 +469,7 @@ function pathForm(section, { title, next, edit }) {
       return h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: state[key], onchange: e => { state[key] = e.target.checked; update(); } }), way === 'self' ? `${name}: joins this path itself` : `${name}: joins “${describe(way.tags)}”`);
     }));
   };
-  const types = h('div', { className: 'types' });
+  const types = h('div', { 'data-help': 'path-types', className: 'types' });
   const pick = t => {
     state.type = t; save.disabled = false;
     types.replaceChildren(...PATHS.map(p => typeButton(p, () => pick(p), p === t)));
@@ -490,7 +491,7 @@ function pathForm(section, { title, next, edit }) {
   sheet(title, [
     info, h('p', { className: 'label' }, 'What is it?'), types, detail,
     h('p', { className: 'label' }, 'Joins the map'), joins,
-    slider('Cut off the beginning', 0, v => { state.from = Math.min(v, state.to - 5); }), slider('Cut off the end', 1000, v => { state.to = Math.max(v, state.from + 5); }),
+    h('div', { 'data-help': 'path-trim' }, slider('Cut off the beginning', 0, v => { state.from = Math.min(v, state.to - 5); }), slider('Cut off the end', 1000, v => { state.to = Math.max(v, state.from + 5); })),
     h('div', { className: 'row' }, edit ? '' : h('button', { className: 'plain', onclick: () => { done = true; clear(); next(false); } }, 'Not a path'), save),
   ], { onClose: () => { if (!done) clear(); } });
   update();
@@ -505,7 +506,7 @@ function outbox() {
   const show = e => { closeSheet(); S.follow = false; $('locate').classList.remove('on'); view.fit(boundsOf(e.coords || [[e.lon, e.lat]], 60)); };
   const change = e => { if (e.kind === 'add-path') pathForm({ coords: e.coords }, { title: 'Change path', edit: e, next: closeSheet }); else if (e.kind === 'note') noteForm({ at: [e.lon, e.lat], edit: e }); else pointForm(pointPreset(e.tags), { at: [e.lon, e.lat], edit: e }); };
   const drop = guard(async e => { if (!confirm('Delete this change? It will not be sent.')) return; if (await stillMine(e)) await db.remove('edits', e.id); await reload(); outbox(); });
-  const item = e => h('div', { className: 'item' }, h('b', { dir: 'auto' }, titleOf(e)),
+  const item = e => h('div', { 'data-help': e.status === 'waiting' ? 'out-item' : null, className: 'item' }, h('b', { dir: 'auto' }, titleOf(e)),
     e.status === 'review' ? h('p', { className: 'problem' }, e.problem) : h('small', {}, e.status === 'done' ? `Sent ${new Date(e.sentAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : e.status === 'sending' ? 'Being sent' : 'Waiting'),
     h('div', { className: 'links' }, h('button', { onclick: () => show(e) }, 'Show'),
       e.status === 'review' && e.final && h('button', { onclick: () => noteForm({ at: middle(e.coords), replaces: e, text: `Path ${{ gone: 'no longer exists', closed: 'is closed', overgrown: 'is overgrown' }[e.action]} here, for about ${km(e.length)}. Checked on foot.` }) }, 'Leave a note instead'),
@@ -515,9 +516,9 @@ function outbox() {
       e.status === 'done' && e.changeset && S.account?.server === 'live' && h('a', { href: `https://www.openstreetmap.org/changeset/${e.changeset}`, target: '_blank', rel: 'noopener', style: 'padding:10px 0' }, 'View on OpenStreetMap')));
   sheet('Changes', [
     !S.account && h('p', {}, 'Sign in once with your OpenStreetMap account. After that, changes are sent by themselves.'),
-    !S.account && h('button', { className: 'main', style: 'width:100%', onclick: guard(() => signIn(serverName)) }, 'Sign in to OpenStreetMap'),
+    !S.account && h('button', { 'data-help': 'out-login', className: 'main', style: 'width:100%', onclick: guard(() => signIn(serverName)) }, 'Sign in to OpenStreetMap'),
     S.account && waiting.some(e => e.status !== 'review') && h('p', { className: 'hint' }, `Changes are sent by themselves ${GRACE / 60000} minutes after you save them, or as soon as you are online.`),
-    S.account && navigator.onLine && waiting.some(e => e.status !== 'review') && h('button', { className: 'main', style: 'width:100%', disabled: S.sending, onclick: () => { closeSheet(); send(true); } }, 'Send now'),
+    S.account && navigator.onLine && waiting.some(e => e.status !== 'review') && h('button', { 'data-help': 'out-now', className: 'main', style: 'width:100%', disabled: S.sending, onclick: () => { closeSheet(); send(true); } }, 'Send now'),
     waiting.length ? waiting.map(item) : h('p', { className: 'item' }, 'No changes are waiting.'),
     sent.length ? [h('p', { className: 'label' }, 'Sent'), sent.slice(0, 50).map(item)] : '',
   ], { tall: true });
@@ -540,10 +541,11 @@ async function send(now = false) {
 
 // ---------- menu ----------
 $('b-menu').onclick = () => sheet('Menu', [
-  h('button', { className: 'plain wide', onclick: areaSheet }, 'Offline areas', h('small', {}, 'Save the map before you go')),
-  h('button', { className: 'plain wide', onclick: () => $('file').click() }, 'Open a GPX file', h('small', {}, 'From your watch or another app')),
-  h('button', { className: 'plain wide', onclick: tracksSheet }, 'Tracks', h('small', {}, S.tracks.length ? plural(S.tracks.length, 'recorded or opened track') : 'None yet')),
+  h('button', { 'data-help': 'menu-areas', className: 'plain wide', onclick: areaSheet }, 'Offline areas', h('small', {}, 'Save the map before you go')),
+  h('button', { 'data-help': 'menu-gpx', className: 'plain wide', onclick: () => $('file').click() }, 'Open a GPX file', h('small', {}, 'From your watch or another app')),
+  h('button', { 'data-help': 'menu-tracks', className: 'plain wide', onclick: tracksSheet }, 'Tracks', h('small', {}, S.tracks.length ? plural(S.tracks.length, 'recorded or opened track') : 'None yet')),
   h('button', { className: 'plain wide', onclick: accountSheet }, 'OpenStreetMap account', h('small', { dir: 'auto' }, S.account ? `Signed in as ${S.account.name}` : 'Not signed in')),
+  h('button', { 'data-help': 'menu-tips', className: 'plain wide', ariaPressed: String(tipsOn()), onclick: () => { closeSheet(); toggleTips(); toast(tipsOn() ? 'Help tooltips are on, from the beginning.' : 'Help tooltips are off.'); } }, `Help tooltips: ${tipsOn() ? 'on' : 'off'}`, h('small', {}, tipsOn() ? 'Explain every part of the app once. Tap to switch off' : 'Tap to see all explanations from the beginning')),
   h('button', { className: 'plain wide', onclick: about }, 'Help and about'),
 ], { tall: true });
 
@@ -554,7 +556,7 @@ function accountSheet() {
 }
 
 function areaSheet() {
-  const info = h('p', {}), save = h('button', { className: 'main', style: 'width:100%' }, 'Save this area'), name = h('input', { type: 'text', maxLength: 60, dir: 'auto', value: `Area ${S.areas.filter(a => !a.hidden).length + 1}` });
+  const info = h('p', {}), save = h('button', { 'data-help': 'area-save', className: 'main', style: 'width:100%' }, 'Save this area'), name = h('input', { type: 'text', maxLength: 60, dir: 'auto', value: `Area ${S.areas.filter(a => !a.hidden).length + 1}` });
   // The part of the map that is visible above the panel.
   const box = () => { const wide = innerWidth >= 900 && innerHeight >= 700, m = view.map, a = m.unproject([wide ? 470 : 14, 70]), b = m.unproject([innerWidth - 14, wide ? innerHeight - 90 : innerHeight - $('sheet').offsetHeight - 14]); return [a.lng, b.lat, b.lng, a.lat]; };
   const update = () => { const b = box(), [x, y] = sidesOf(b), big = Math.max(x, y) > MAX_SIDE; view.set('box', [line([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]])]); info.textContent = big ? `This is ${Math.round(x)} × ${Math.round(y)} km. Zoom in: up to ${MAX_SIDE} × ${MAX_SIDE} km can be saved at once.` : `Move the map until your hike is inside the frame (${x.toFixed(x < 10 ? 1 : 0)} × ${y.toFixed(y < 10 ? 1 : 0)} km).`; save.disabled = big || !navigator.onLine; };
@@ -626,6 +628,7 @@ async function start() {
   let signedIn = null;
   try { signedIn = await finishSignIn(); } catch (e) { toast(e.message); }
   S.account = signedIn || await db.setting('account', null);
+  startTips();
   const seen = await db.setting('view', { center: [35.2, 31.8], zoom: 7 });
   view = await createMap('map', seen);
   const map = view.map;
@@ -640,7 +643,8 @@ async function start() {
   map.on('click', e => {
     if (!$('sheet').hidden) return;
     const mine = view.at(e.point, ['mypoints', 'mylines']);
-    if (mine) return outbox();
+    // The map draws a moment later: a change that was just undone can still be on it.
+    if (mine && S.edits.some(x => x.id === mine.properties.edit)) return outbox();
     const p = view.at(e.point, ['points']);
     if (p) return pointSheet(S.known.points.get(p.properties.key));
     const w = view.at(e.point, ['ways']);

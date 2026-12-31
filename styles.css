@@ -78,3 +78,19 @@ progress { width: 100%; height: 14px; accent-color: var(--forest); }
 #toast button { border: 0; background: none; color: #ffb596; font-weight: 700; padding: 8px 0; white-space: nowrap; }
 #dark { position: fixed; inset: 0; z-index: 9; border: 0; background: #000; color: #777; font-size: 20px; line-height: 1.7; font-variant-numeric: tabular-nums; white-space: pre-line; }
 @media (min-height: 700px) and (min-width: 900px) { #sheet { margin: 0 0 0 16px; inset: auto auto 0 0; width: 440px; max-height: 80vh; } }
+/* Help tooltips: the dark part around them does not block anything. */
+#tips { position: fixed; inset: 0; z-index: 8; overflow: hidden; pointer-events: none; }
+.tip-ring { position: absolute; border: 3px solid #fbbf24; border-radius: 12px; box-shadow: 0 0 0 200vmax #0f172a66; }
+.tip { position: absolute; width: 290px; max-width: calc(100% - 16px); padding: 12px; border: 2px solid #fbbf24; border-radius: 16px; background: #1e3a8a; color: #fff; font-size: 15px; box-shadow: 0 6px 24px #0008; pointer-events: auto; }
+.tip p { margin: 2px 0 0; }
+.tip small { color: #dbeafe; font-size: 13px; }
+.tip button { border: 0; background: none; color: inherit; }
+.tip-head, .tip-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tip-head { align-items: flex-start; }
+.tip-head b { font-size: 17px; }
+.tip-head button { width: 40px; height: 40px; margin: -8px -8px -8px 0; flex: none; }
+.tip-row { margin-top: 8px; }
+.tip-link { min-height: 40px; padding: 0; font-size: 13px; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.tip .tip-next { min-height: 42px; padding: 0 20px; border-radius: 10px; background: #fbbf24; color: #0f172a; font-weight: 700; flex: none; }
+.tip-foot { margin-top: 8px; padding-top: 2px; border-top: 1px solid #ffffff4d; }
+.tip-foot small { display: block; }

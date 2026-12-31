@@ -7,6 +7,7 @@ A web app for correcting OpenStreetMap while hiking, also without a connection. 
 - **Missing paths:** record a walk, or open a GPX file from a watch. The app compares it with the map, shows the sections that are missing, and joins them to the mapped paths with shared nodes.
 - **Paths that are gone, closed or overgrown:** tap a path, mark the section (or take the whole path) and say what it is like. Marked trails are never cut without a warning.
 - **Everything nearby by itself:** with a connection, water points, gates and paths of the visible map are loaded without saving an area.
+- **Help tooltips** explain every part of the app once. They can be switched off and on in the menu.
 - **Satellite picture:** switched on with one button, to place things exactly. It needs a connection.
 - **Notes:** for everything else, an OpenStreetMap note.
 - **Sending:** changes stay on the device for 2 minutes and are then sent by themselves, or as soon as there is a connection. When somebody else changed the same thing, the app asks first.

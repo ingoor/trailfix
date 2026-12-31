@@ -204,3 +204,13 @@ test('loading the visible map: only what is missing, in fixed squares', async ()
   assert.equal(isTooWide([35, 32, 35.2, 32.1]), true); assert.equal(boxToLoad([35, 32, 35.2, 32.1], [], now), null); assert.equal(isUnknown([35, 32, 35.2, 32.1], []), true);
   const many = Array.from({ length: 45 }, (_, i) => ({ id: i, auto: true, bbox: [i, 0, i + 1, 1], saved: i })); assert.deepEqual(toDrop([...many, { id: 'mine', bbox: [44, 0, 45, 1], saved: 0 }], [44, 0, 45, 1]).map(a => a.id), [44, 4, 3, 2, 1, 0]);
 });
+test('help tooltips: each has its element, one at a time, and stays closed', async () => {
+  const { TIPS, nextTip, placeTip, readTips } = await import('../js/tips.js'), read = f => readFileSync(new URL('../' + f, import.meta.url), 'utf8'), app = read('js/app.js'), html = read('index.html');
+  assert.equal(new Set(TIPS.map(t => t.id)).size, TIPS.length);
+  for (const t of TIPS) assert.ok(t.at.startsWith('#') ? html.includes(`id="${t.at.slice(1)}"`) : app.includes(`'${t.id}'`), t.id);
+  for (const [, id] of app.matchAll(/'data-help': '([^']+)'/g)) assert.ok(TIPS.some(t => t.id === id), id);
+  const here = ['add', 'rec', 'way-cut'], first = nextTip([], t => here.includes(t.id)); assert.equal(first.tip.id, 'add'); assert.deepEqual(first.rest.map(t => t.id), ['rec']);
+  assert.equal(nextTip(['add', 'rec'], t => here.includes(t.id)).tip.id, 'way-cut'); assert.equal(nextTip(here, t => here.includes(t.id)), null);
+  const room = { width: 390, height: 800 }, size = { width: 290, height: 200 }; for (const target of [{ left: 0, top: 740, width: 90, height: 60 }, { left: 0, top: 0, width: 390, height: 732 }, { left: 330, top: 120, width: 60, height: 60 }]) { const p = placeTip(target, size, room); assert.ok(p.left >= 8 && p.top >= 8 && p.left + 290 <= 382 && p.top + 200 <= 792); }
+  assert.deepEqual(readTips('{"on":false,"closed":["add",3]}'), { on: false, closed: ['add'] }); assert.deepEqual(readTips('nonsense'), { on: true, closed: [] }); assert.deepEqual(readTips(null), { on: true, closed: [] });
+});
